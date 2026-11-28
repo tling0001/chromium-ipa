@@ -54,7 +54,21 @@ struct CatalogView:View{
     @ViewBuilder private func catalogList(_ apps:[ReleaseApp])->some View{
         if model.loading && model.releases.isEmpty{ProgressView("Loading apps…")}
         else if let error=model.error,model.releases.isEmpty{ContentUnavailableView("Catalog unavailable",systemImage:"wifi.exclamationmark",description:Text(error)).overlay(alignment:.bottom){Button("Retry"){Task{await model.load()}}.padding(.bottom,40)}}
-        else{List(apps){app in AppListRow(app:app,model:model,select:{selected=app})}.listStyle(.insetGrouped).scrollContentBackground(.hidden)}
+        else {
+            GeometryReader { geometry in
+                let columns = max(1, min(5, Int((geometry.size.width + 16) / 340)))
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columns), spacing: 16) {
+                        ForEach(apps) { app in
+                            AppListRow(app:app,model:model,select:{selected=app})
+                                .padding(12)
+                                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
     }
     private var updatesList:some View{
         List{
