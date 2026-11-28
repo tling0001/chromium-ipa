@@ -194,9 +194,9 @@ def main():
     override=env("IOS_BUNDLE_ID_OVERRIDE").strip()
     original_root=bid(root)
     if override:
-        # Validate the namespace and character set, avoiding a restrictive regex.
-        if not override.startswith("com.tling0001.") or not re.fullmatch(r"[A-Za-z0-9._-]+", override) or override.endswith(".") or ".." in override:
-            raise RuntimeError("Custom bundle ID must start with com.tling0001. and contain only identifier characters.")
+        # Validate a reverse-DNS-style identifier without imposing a team prefix.
+        if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+", override):
+            raise RuntimeError("Custom bundle ID must be a valid reverse-DNS identifier (letters, numbers, underscores, hyphens, and periods).")
         if override==original_root: print("Bundle ID override matches original; no rewrite needed.")
         else:
             for bundle in bundles:
