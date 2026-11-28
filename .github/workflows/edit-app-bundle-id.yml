@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$NEW_BUNDLE_ID" =~ ^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$ ]] || {
+          [[ "$NEW_BUNDLE_ID" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$ ]] || {
             echo "::error::Bundle ID must be a valid reverse-DNS identifier."
             exit 1
           }
@@ -129,12 +129,12 @@ jobs:
           source = Path(sys.argv[1])
           destination = Path(sys.argv[2])
           target = os.environ["NEW_BUNDLE_ID"].strip()
-          if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+", target):
+          if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+", target):
               raise SystemExit("Bundle ID must be a valid reverse-DNS identifier.")
 
           with zipfile.ZipFile(source, "r") as src:
               names = src.namelist()
-              roots = [name for name in names if re.fullmatch(r"Payload/[^/]+\\.app/Info\\.plist", name)]
+              roots = [name for name in names if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
               if len(roots) != 1:
                   raise SystemExit(f"Expected one top-level app Info.plist; found {len(roots)}.")
               root_info_path = roots[0]
