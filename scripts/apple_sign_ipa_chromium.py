@@ -194,7 +194,7 @@ def main():
     override=env("IOS_BUNDLE_ID_OVERRIDE")
     original_root=bid(root)
     if override:
-        if not re.fullmatch(r"com\\.tling0001\\.[A-Za-z0-9.-]+",override):
+        if not re.fullmatch(r"com\.tling0001\.[A-Za-z0-9.-]+",override):
             raise RuntimeError("Custom bundle ID must be a valid identifier under com.tling0001.")
         if override==original_root: print("Bundle ID override matches original; no rewrite needed.")
         else:
