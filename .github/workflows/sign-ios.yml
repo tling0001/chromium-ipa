@@ -140,6 +140,16 @@ jobs:
           mkdir -p output
           python scripts/apple_sign_ipa.py "$IPA" "output/Chromium-iOS-$VARIANT-AdHoc.ipa"
 
+      - name: Upload signed IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromium-ios-${{ inputs.variant }}-adhoc-signed
+          path: output/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+
       - name: Create GitHub release with signed IPA
         shell: bash
         env:
@@ -155,15 +165,6 @@ jobs:
             --generate-notes \
             --target "$GITHUB_SHA"
           echo "Created release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
-
-      - name: Upload signed IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: chromium-ios-${{ inputs.variant }}-adhoc-signed
-          path: output/*.ipa
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
 
       - name: Clean up signing material
         if: always()
