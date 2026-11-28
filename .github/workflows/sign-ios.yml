@@ -85,7 +85,6 @@ jobs:
           fi
           if [[ "$SOURCE_MODE" == "run_id" && ! "$INPUT_RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::Enter a numeric build run ID."; exit 1; fi
           if [[ "$SOURCE_MODE" == "url" && ! "$IPA_URL" =~ ^https:// ]]; then echo "::error::ipa_url must be HTTPS."; exit 1; fi
-          if [[ -n "$BUNDLE_ID_OVERRIDE" ]]; then case "$BUNDLE_ID_OVERRIDE" in com.tling0001.*) ;; *) echo "::error::bundle_id must begin with com.tling0001."; exit 1;; esac; fi
 
       - name: Resolve source build
         id: source
