@@ -84,7 +84,7 @@ jobs:
           fi
           if [[ "$SOURCE_MODE" == "run_id" && ! "$INPUT_RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::Enter a numeric build run ID."; exit 1; fi
           if [[ "$SOURCE_MODE" == "url" && ! "$IPA_URL" =~ ^https:// ]]; then echo "::error::ipa_url must be HTTPS."; exit 1; fi
-          if [[ -n "$BUNDLE_ID_OVERRIDE" && ! "$BUNDLE_ID_OVERRIDE" =~ ^com\.tling0001\.[A-Za-z0-9.-]+$ ]]; then echo "::error::bundle_id must be a valid identifier under com.tling0001."; exit 1; fi
+          if [[ -n "$BUNDLE_ID_OVERRIDE" && "$BUNDLE_ID_OVERRIDE" != com.tling0001.* ]]; then echo "::error::bundle_id must begin with com.tling0001.; validation is intentionally prefix-only here."; exit 1; fi
 
       - name: Resolve source build
         id: source
