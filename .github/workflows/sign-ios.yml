@@ -70,6 +70,7 @@ jobs:
           APPLE_AUTO_SIGNING_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_P12_PASSWORD }}
           APPLE_AUTO_SIGNING_DEV_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_DEV_P12_BASE64 }}
           APPLE_AUTO_SIGNING_DEV_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_DEV_P12_PASSWORD }}
+          BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
         run: |
           set -euo pipefail
           [[ -n "$APPLE_API_KEY_P8" ]] || { echo "::error::Missing APPLE_API_KEY_P8"; exit 1; }
@@ -84,7 +85,7 @@ jobs:
           fi
           if [[ "$SOURCE_MODE" == "run_id" && ! "$INPUT_RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::Enter a numeric build run ID."; exit 1; fi
           if [[ "$SOURCE_MODE" == "url" && ! "$IPA_URL" =~ ^https:// ]]; then echo "::error::ipa_url must be HTTPS."; exit 1; fi
-          if [[ -n "$BUNDLE_ID_OVERRIDE" && "$BUNDLE_ID_OVERRIDE" != com.tling0001.* ]]; then echo "::error::bundle_id must begin with com.tling0001.; validation is intentionally prefix-only here."; exit 1; fi
+          if [[ -n "$BUNDLE_ID_OVERRIDE" ]]; then case "$BUNDLE_ID_OVERRIDE" in com.tling0001.*) ;; *) echo "::error::bundle_id must begin with com.tling0001."; exit 1;; esac; fi
 
       - name: Resolve source build
         id: source
