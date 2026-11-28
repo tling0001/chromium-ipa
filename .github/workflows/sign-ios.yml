@@ -30,7 +30,7 @@ on:
         required: false
         type: string
       bundle_id:
-        description: Optional root bundle ID override (must start with com.tling0001.)
+        description: Optional root bundle ID override (any valid reverse-DNS identifier)
         required: false
         type: string
 
