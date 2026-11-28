@@ -178,9 +178,14 @@ def main():
     apple=Apple()
     devices=apple.devices()
     enabled=[d for d in devices if d.get("attributes",{}).get("status")=="ENABLED"]
-    if not enabled: raise RuntimeError("No ENABLED iOS devices registered with this Apple team.")
+    ios_enabled=[d for d in enabled if d.get("attributes",{}).get("platform")=="IOS"]
+    mac_enabled=[d for d in enabled if d.get("attributes",{}).get("platform")=="MAC_OS"]
+    if not ios_enabled: raise RuntimeError("No ENABLED iOS devices registered with this Apple team.")
     if len(ios_enabled)>100: raise RuntimeError(f"Found {len(ios_enabled)} enabled iOS devices; Ad Hoc profiles support at most 100.")
-    ios_enabled=[d for d in enabled if d.get("attributes",{}).get("platform")=="IOS"]\n    mac_enabled=[d for d in enabled if d.get("attributes",{}).get("platform")=="MAC_OS"]\n    print(f"Including {len(ios_enabled)} enabled iOS and {len(mac_enabled)} enabled Mac devices where Apple provisioning permits; no UDID input is needed.")
+    # IOS_APP_ADHOC profiles accept iOS device registrations only. Query Mac
+    # devices too, but do not send incompatible MAC_OS IDs to this profile API.
+    print(f"Found {len(ios_enabled)} enabled iOS and {len(mac_enabled)} enabled Mac devices; including iOS devices in Ad Hoc profiles.")
+    enabled=ios_enabled
     unpack=work/"unpacked"; unpack.mkdir(exist_ok=True)
     run("ditto","-x","-k",str(source),str(unpack))
     payload=unpack/"Payload"; roots=list(payload.glob("*.app"))
