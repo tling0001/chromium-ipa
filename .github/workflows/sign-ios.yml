@@ -1,4 +1,4 @@
-name: Sign iOS IPA
+name: Sign Chromium iOS IPA
 
 on:
   workflow_dispatch:
@@ -15,12 +15,6 @@ on:
         type: choice
         default: webkit
         options: [webkit, blink]
-      signing_mode:
-        description: Development signing is recommended for apps that reject distribution-certificate signing
-        required: true
-        type: choice
-        default: adhoc
-        options: [adhoc, development]
       run_id:
         description: Build workflow run ID (only for source_mode=run_id)
         required: false
@@ -30,13 +24,13 @@ on:
         required: false
         type: string
       bundle_id:
-        description: Optional root bundle ID override (any valid reverse-DNS identifier)
+        description: Optional main app bundle ID override (any valid reverse-DNS identifier; no fixed prefix)
         required: false
         type: string
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 concurrency:
   group: sign-chromium-ios
@@ -51,10 +45,9 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       SOURCE_MODE: ${{ inputs.source_mode }}
       VARIANT: ${{ inputs.variant }}
-      SIGNING_MODE: ${{ inputs.signing_mode }}
       INPUT_RUN_ID: ${{ inputs.run_id }}
       IPA_URL: ${{ inputs.ipa_url }}
-      BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
+      IOS_BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
     steps:
       - name: Check out signing helper
         uses: actions/checkout@v4
@@ -68,20 +61,13 @@ jobs:
           GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
           APPLE_AUTO_SIGNING_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_P12_BASE64 }}
           APPLE_AUTO_SIGNING_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_P12_PASSWORD }}
-          APPLE_AUTO_SIGNING_DEV_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_DEV_P12_BASE64 }}
-          APPLE_AUTO_SIGNING_DEV_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_DEV_P12_PASSWORD }}
-          BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
         run: |
           set -euo pipefail
           [[ -n "$APPLE_API_KEY_P8" ]] || { echo "::error::Missing APPLE_API_KEY_P8"; exit 1; }
           [[ -n "$APPLE_API_KEY_ID" ]] || { echo "::error::Missing APPLE_API_KEY_ID"; exit 1; }
           [[ -n "$APPLE_API_ISSUER_ID" ]] || { echo "::error::Missing APPLE_API_ISSUER_ID"; exit 1; }
-          if [[ "$SIGNING_MODE" == "development" ]]; then
-            if [[ -z "$APPLE_AUTO_SIGNING_DEV_P12_BASE64" || -z "$APPLE_AUTO_SIGNING_DEV_P12_PASSWORD" ]]; then
-              [[ -n "$GH_SECRETS_TOKEN" ]] || { echo "::error::First development-signing run requires GH_SECRETS_TOKEN (fine-grained PAT with repository Secrets: write permission) to save the generated certificate."; exit 1; }
-            fi
-          elif [[ -z "$APPLE_AUTO_SIGNING_P12_BASE64" || -z "$APPLE_AUTO_SIGNING_P12_PASSWORD" ]]; then
-            [[ -n "$GH_SECRETS_TOKEN" ]] || { echo "::error::First Ad Hoc signing run requires GH_SECRETS_TOKEN (fine-grained PAT with repository Secrets: write permission) to save the generated certificate."; exit 1; }
+          if [[ -z "$APPLE_AUTO_SIGNING_P12_BASE64" || -z "$APPLE_AUTO_SIGNING_P12_PASSWORD" ]]; then
+            [[ -n "$GH_SECRETS_TOKEN" ]] || { echo "::error::First signing run requires GH_SECRETS_TOKEN (fine-grained PAT with repository Secrets: write permission) to save the generated certificate."; exit 1; }
           fi
           if [[ "$SOURCE_MODE" == "run_id" && ! "$INPUT_RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::Enter a numeric build run ID."; exit 1; fi
           if [[ "$SOURCE_MODE" == "url" && ! "$IPA_URL" =~ ^https:// ]]; then echo "::error::ipa_url must be HTTPS."; exit 1; fi
@@ -145,8 +131,6 @@ jobs:
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
           APPLE_AUTO_SIGNING_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_P12_BASE64 }}
           APPLE_AUTO_SIGNING_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_P12_PASSWORD }}
-          APPLE_AUTO_SIGNING_DEV_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_DEV_P12_BASE64 }}
-          APPLE_AUTO_SIGNING_DEV_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_DEV_P12_PASSWORD }}
           GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
           IOS_BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
         run: |
@@ -154,19 +138,28 @@ jobs:
           IPA="$(find source-artifact -type f -name '*.ipa' -print -quit)"
           [[ -n "$IPA" ]] || { echo "::error::No .ipa found in source artifact."; find source-artifact -type f; exit 1; }
           mkdir -p output
-          if [[ "$SIGNING_MODE" == "adhoc" ]]; then
-            # Chromium uses the profile-replacement signer preserved from
-            # f8ce18e53d0a8087209ea8c3b1006ca1a85acee3.
-            python scripts/apple_sign_ipa_chromium.py "$IPA" "output/Chromium-iOS-$VARIANT-$SIGNING_MODE.ipa"
-          else
-            # Keep the current general-purpose signer for Development mode.
-            python scripts/apple_sign_ipa.py "$IPA" "output/Chromium-iOS-$VARIANT-$SIGNING_MODE.ipa" "$SIGNING_MODE"
-          fi
+          python scripts/apple_sign_ipa.py "$IPA" "output/Chromium-iOS-$VARIANT-AdHoc.ipa"
+
+      - name: Create GitHub release with signed IPA
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IPA="$(find output -maxdepth 1 -type f -name '*.ipa' -print -quit)"
+          [[ -n "$IPA" ]] || { echo "::error::Signed IPA missing; refusing to create an empty release."; exit 1; }
+          TAG="chromium-ios-${VARIANT}-adhoc-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          TITLE="Chromium iOS ${VARIANT} Ad Hoc ${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" "$IPA" \
+            --title "$TITLE" \
+            --generate-notes \
+            --target "$GITHUB_SHA"
+          echo "Created release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
 
       - name: Upload signed IPA
         uses: actions/upload-artifact@v4
         with:
-          name: chromium-ios-${{ inputs.variant }}-${{ inputs.signing_mode }}-signed
+          name: chromium-ios-${{ inputs.variant }}-adhoc-signed
           path: output/*.ipa
           if-no-files-found: error
           compression-level: 0
