@@ -42,7 +42,7 @@ class Apple:
         while url:
             x=self.req("GET",url); out+=x.get("data",[]); url=x.get("links",{}).get("next")
         return out
-    def devices(self): return self.pages("/devices?filter[platform]=IOS&limit=200&fields[devices]=name,platform,udid,status")
+    def devices(self): return self.pages("/devices?filter[platform]=IOS&limit=200&fields[devices]=name,platform,udid,status") + self.pages("/devices?filter[platform]=MAC_OS&limit=200&fields[devices]=name,platform,udid,status")
     def appid(self,bid):
         for x in self.pages("/bundleIds?filter[identifier]="+quote(bid,safe="")+"&filter[platform]=IOS&limit=200"):
             if x.get("attributes",{}).get("identifier")==bid: return x["id"]
@@ -179,8 +179,8 @@ def main():
     devices=apple.devices()
     enabled=[d for d in devices if d.get("attributes",{}).get("status")=="ENABLED"]
     if not enabled: raise RuntimeError("No ENABLED iOS devices registered with this Apple team.")
-    if len(enabled)>100: raise RuntimeError(f"Found {len(enabled)} enabled iOS devices; Ad Hoc profiles support at most 100.")
-    print(f"Including all {len(enabled)} enabled registered iOS devices; no UDID input is needed.")
+    if len(ios_enabled)>100: raise RuntimeError(f"Found {len(ios_enabled)} enabled iOS devices; Ad Hoc profiles support at most 100.")
+    ios_enabled=[d for d in enabled if d.get("attributes",{}).get("platform")=="IOS"]\n    mac_enabled=[d for d in enabled if d.get("attributes",{}).get("platform")=="MAC_OS"]\n    print(f"Including {len(ios_enabled)} enabled iOS and {len(mac_enabled)} enabled Mac devices where Apple provisioning permits; no UDID input is needed.")
     unpack=work/"unpacked"; unpack.mkdir(exist_ok=True)
     run("ditto","-x","-k",str(source),str(unpack))
     payload=unpack/"Payload"; roots=list(payload.glob("*.app"))
