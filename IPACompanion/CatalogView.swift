@@ -34,14 +34,14 @@ final class CatalogModel: ObservableObject {
 struct CatalogView:View{
     @StateObject private var model=CatalogModel()
     @State private var query=""
-    @State private var selected:ReleaseApp?
     var filtered:[ReleaseApp]{model.catalog.filter{query.isEmpty || $0.appName.localizedCaseInsensitiveContains(query) || ($0.bundleID ?? "").localizedCaseInsensitiveContains(query)}}
     var body:some View{
         TabView{
             NavigationStack{
                 catalogList(filtered)
                     .navigationTitle("IPA Library")
-                    .searchable(text:$query,prompt:"Search apps").toolbar{ToolbarItem(placement:.topBarTrailing){Button{Task{await model.load()}}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain)}}
+                    .searchable(text:$query,prompt:"Search apps")
+                    .toolbar{ToolbarItem(placement:.topBarTrailing){Button{Task{await model.load()}}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain)}}
             }.tabItem{Label("Catalog",systemImage:"square.grid.2x2")}
             NavigationStack{
                 updatesList
@@ -49,8 +49,7 @@ struct CatalogView:View{
                     .toolbar{ToolbarItem(placement:.topBarTrailing){Button{Task{await model.load()}}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain)}}
             }.tabItem{Label("Updates",systemImage:"arrow.up.circle")}.badge(model.updateApps.count)
         }
-        .task{await model.load()}.refreshable{await model.load()}
-        .navigationDestination(isPresented:Binding(get:{selected != nil},set:{if !$0{selected=nil}})){if let app=selected{ReleaseDetail(app:app,model:model)}}
+        .task{await model.load()}
     }
     @ViewBuilder private func catalogList(_ apps:[ReleaseApp])->some View{
         if model.loading && model.releases.isEmpty{ProgressView("Loading apps…")}
@@ -61,7 +60,7 @@ struct CatalogView:View{
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columns), spacing: 16) {
                         ForEach(apps) { app in
-                            AppListRow(app:app,model:model,select:{selected=app})
+                            AppListRow(app:app,model:model)
                                 .padding(12)
                                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
                         }
@@ -74,31 +73,27 @@ struct CatalogView:View{
     private var updatesList:some View{
         List{
             if model.trackedApps.isEmpty{ContentUnavailableView("No tracked apps",systemImage:"bookmark",description:Text("Track apps from their catalog details to monitor version updates."))}
-            if !model.updateApps.isEmpty{Section("Updates available"){ForEach(model.updateApps){app in AppListRow(app:app,model:model,select:{selected=app})}}}
+            if !model.updateApps.isEmpty{Section("Updates available"){ForEach(model.updateApps){app in AppListRow(app:app,model:model)}}}
             let current=model.trackedApps.filter{!model.hasUpdate($0)}
-            if !current.isEmpty{Section("Up to date"){ForEach(current){app in AppListRow(app:app,model:model,select:{selected=app})}}}
-        }.listStyle(.insetGrouped).scrollContentBackground(.hidden)
+            if !current.isEmpty{Section("Up to date"){ForEach(current){app in AppListRow(app:app,model:model)}}}
+        }.listStyle(.insetGrouped).scrollContentBackground(.hidden).refreshable{await model.load()}
     }
 }
 
 struct AppListRow:View{
     let app:ReleaseApp
     @ObservedObject var model:CatalogModel
-    var select:()->Void
     var body:some View{
         HStack(spacing:12){
-            Button(action:select){AppRow(app:app,icon:model.icon(for:app),trackedVersion:model.trackedVersion(app),updateAvailable:model.hasUpdate(app)).contentShape(Rectangle())}.buttonStyle(.plain)
+            NavigationLink(destination:ReleaseDetail(app:app,model:model)){
+                AppRow(app:app,icon:model.icon(for:app),trackedVersion:model.trackedVersion(app),updateAvailable:model.hasUpdate(app))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth:.infinity,alignment:.leading)
             if app.signingMode.replacingOccurrences(of:" ",with:"") == "adhoc" {
-                if let ota=app.otaURL {
-                    InstallPill(url:ota)
-                } else {
-                    Text("Unavailable").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                        .padding(.horizontal,10).frame(height:26)
-                        .accessibilityLabel("Install unavailable: no valid Ad Hoc manifest")
-                }
-            } else {
-                Button(action:select){Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary).padding(8)}
-                    .buttonStyle(.plain).accessibilityLabel("App details")
+                if let ota=app.otaURL { InstallPill(url:ota) }
+                else { Text("Unavailable").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal,10).frame(height:26).accessibilityLabel("Install unavailable: no valid Ad Hoc manifest") }
             }
         }
     }
