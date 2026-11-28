@@ -144,12 +144,12 @@ jobs:
 
           ipa = Path(sys.argv[1])
           target = os.environ["CUSTOM_BUNDLE_ID"].strip()
-          if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+", target):
+          if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+", target):
               raise SystemExit("Custom bundle ID must be a valid reverse-DNS identifier.")
           temp = ipa.with_suffix(".rewritten.ipa")
           with zipfile.ZipFile(ipa, "r") as src:
               names = src.namelist()
-              roots = [n for n in names if re.fullmatch(r"Payload/[^/]+\\.app/Info\\.plist", n)]
+              roots = [n for n in names if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
               if len(roots) != 1:
                   raise SystemExit(f"Expected one top-level app Info.plist; found {len(roots)}.")
               root_info_path = roots[0]
@@ -201,9 +201,13 @@ jobs:
           APPLE_AUTO_SIGNING_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_P12_BASE64 }}
           APPLE_AUTO_SIGNING_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_P12_PASSWORD }}
           GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
-          IOS_APP_BUNDLE_ID_PREFIX: ${{ inputs.bundle_id != '' && format('{0}.', inputs.bundle_id.split('.')[0]) || 'com.tling0001' }}
+          CUSTOM_BUNDLE_ID: ${{ inputs.bundle_id }}
         run: |
           set -euo pipefail
+          if [[ -n "$CUSTOM_BUNDLE_ID" ]]; then
+            IOS_APP_BUNDLE_ID_PREFIX="${CUSTOM_BUNDLE_ID%%.*}."
+            export IOS_APP_BUNDLE_ID_PREFIX
+          fi
           IPA="$(find source-artifact -type f -name '*.ipa' -print -quit)"
           [[ -n "$IPA" ]] || { echo "::error::No .ipa found in source artifact."; find source-artifact -type f; exit 1; }
           mkdir -p output
