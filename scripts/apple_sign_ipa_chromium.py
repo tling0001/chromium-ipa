@@ -191,11 +191,12 @@ def main():
 
     # Optionally rebrand the root bundle identifier and preserve suffixes for
     # extensions (e.g. .ShareExtension). This makes legacy upstream IPAs usable.
-    override=env("IOS_BUNDLE_ID_OVERRIDE")
+    override=env("IOS_BUNDLE_ID_OVERRIDE").strip()
     original_root=bid(root)
     if override:
-        if not re.fullmatch(r"com\.tling0001\.[A-Za-z0-9.-]+",override):
-            raise RuntimeError("Custom bundle ID must be a valid identifier under com.tling0001.")
+        # Validate the namespace and character set, avoiding a restrictive regex.
+        if not override.startswith("com.tling0001.") or not re.fullmatch(r"[A-Za-z0-9._-]+", override) or override.endswith(".") or ".." in override:
+            raise RuntimeError("Custom bundle ID must start with com.tling0001. and contain only identifier characters.")
         if override==original_root: print("Bundle ID override matches original; no rewrite needed.")
         else:
             for bundle in bundles:
