@@ -215,23 +215,13 @@ def main():
                 plist_path.write_bytes(plistlib.dumps(plist,fmt=plistlib.FMT_XML,sort_keys=True))
                 print(f"Rewrote bundle ID: {old} -> {new}")
 
-    # Older release IPAs retain upstream identifiers that this developer
-    # team cannot register. Reject them before creating profiles/certificates.
-    expected_prefix="com.tling0001."
-    identifiers=[bid(bundle) for bundle in bundles]
-    foreign=sorted({identifier for identifier in identifiers if not identifier.startswith(expected_prefix)})
-    if foreign:
-        sample="\n  - ".join(foreign[:20])
-        more=f"\n  ... and {len(foreign)-20} more" if len(foreign)>20 else ""
-        raise RuntimeError(
-            f"This IPA uses bundle IDs outside your team-owned '{expected_prefix[:-1]}' prefix. "
-            "Apple rejects registering upstream Google/Chromium IDs. Do not use the old "
-            "GitHub release IPA; rerun with source_mode=latest_successful, or select a "
-            "successful iOS build created after the com.tling0001 bundle-ID change. "
-            "Detected IDs:\n  - " + sample + more
-        )
+    # Do not impose a repository/team-specific bundle-ID prefix here.
+    # Register each identifier with App Store Connect as-is; Apple's API is
+    # authoritative about whether this developer team can use that identifier.
+    # An optional IOS_BUNDLE_ID_OVERRIDE above rewrites the root ID and its
+    # embedded bundle IDs, but upstream IDs are not rejected locally.
 
-    # Provisioning starts only after the IPA's IDs pass the ownership check.
+    # Provisioning starts after the IPA's bundle identifiers are inspected.
     p12,pw,cert_id=signing_cert(apple,work)
 
     # Import only after signing_cert has returned a real P12 and password.
