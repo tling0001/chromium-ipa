@@ -129,6 +129,69 @@ jobs:
       - name: Install signing dependencies
         run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]' requests pynacl
 
+      - name: Apply optional custom bundle ID to unsigned IPA
+        if: ${{ inputs.bundle_id != '' }}
+        shell: bash
+        env:
+          CUSTOM_BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          set -euo pipefail
+          IPA="$(find source-artifact -type f -name '*.ipa' -print -quit)"
+          [[ -n "$IPA" ]] || { echo "::error::No .ipa found to rewrite."; exit 1; }
+          python - "$IPA" <<'PY'
+          import os, plistlib, re, sys, tempfile, zipfile
+          from pathlib import Path
+
+          ipa = Path(sys.argv[1])
+          target = os.environ["CUSTOM_BUNDLE_ID"].strip()
+          if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+", target):
+              raise SystemExit("Custom bundle ID must be a valid reverse-DNS identifier.")
+          temp = ipa.with_suffix(".rewritten.ipa")
+          with zipfile.ZipFile(ipa, "r") as src:
+              names = src.namelist()
+              roots = [n for n in names if re.fullmatch(r"Payload/[^/]+\\.app/Info\\.plist", n)]
+              if len(roots) != 1:
+                  raise SystemExit(f"Expected one top-level app Info.plist; found {len(roots)}.")
+              root_info_path = roots[0]
+              root_info = plistlib.loads(src.read(root_info_path))
+              original_root = str(root_info.get("CFBundleIdentifier") or "").strip()
+              if not original_root:
+                  raise SystemExit("Main app Info.plist has no CFBundleIdentifier.")
+              replacements = {}
+              for name in names:
+                  if not name.startswith(root_info_path.rsplit("/Info.plist", 1)[0] + "/"):
+                      continue
+                  if not name.endswith("/Info.plist"):
+                      continue
+                  # Only app and extension bundle Info.plists, not framework plists.
+                  parent = name.rsplit("/", 1)[0]
+                  if not parent.endswith((".app", ".appex")):
+                      continue
+                  info = plistlib.loads(src.read(name))
+                  old_id = str(info.get("CFBundleIdentifier") or "").strip()
+                  if not old_id:
+                      raise SystemExit(f"Missing CFBundleIdentifier in {name}.")
+                  if old_id == original_root:
+                      new_id = target
+                  elif old_id.startswith(original_root + "."):
+                      new_id = target + old_id[len(original_root):]
+                  else:
+                      raise SystemExit(f"Cannot safely map embedded bundle ID '{old_id}' from main ID '{original_root}'.")
+                  info["CFBundleIdentifier"] = new_id
+                  fmt = plistlib.FMT_BINARY if src.read(name).startswith(b"bplist00") else plistlib.FMT_XML
+                  replacements[name] = plistlib.dumps(info, fmt=fmt, sort_keys=False)
+              if root_info_path not in replacements:
+                  raise SystemExit("Main app bundle ID was not rewritten.")
+              with zipfile.ZipFile(temp, "w") as dst:
+                  for item in src.infolist():
+                      data = replacements.get(item.filename)
+                      if data is None:
+                          data = src.read(item.filename)
+                      dst.writestr(item, data)
+          temp.replace(ipa)
+          print(f"Rewrote {len(replacements)} app/extension bundle identifier(s): {original_root} -> {target}")
+          PY
+
       - name: Create Apple profiles and sign IPA
         shell: bash
         env:
@@ -138,13 +201,13 @@ jobs:
           APPLE_AUTO_SIGNING_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_P12_BASE64 }}
           APPLE_AUTO_SIGNING_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_P12_PASSWORD }}
           GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
-          IOS_BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
+          IOS_APP_BUNDLE_ID_PREFIX: ${{ inputs.bundle_id != '' && format('{0}.', inputs.bundle_id.split('.')[0]) || 'com.tling0001' }}
         run: |
           set -euo pipefail
           IPA="$(find source-artifact -type f -name '*.ipa' -print -quit)"
           [[ -n "$IPA" ]] || { echo "::error::No .ipa found in source artifact."; find source-artifact -type f; exit 1; }
           mkdir -p output
-          python scripts/apple_sign_ipa.py "$IPA" "output/Chromium-iOS-$VARIANT-AdHoc.ipa"
+          python scripts/frozen/apple_sign_ipa_f8ce18e53d0a8087209ea8c3b1006ca1a85acee3.py "$IPA" "output/Chromium-iOS-$VARIANT-AdHoc.ipa"
 
       - name: Upload signed IPA artifact
         uses: actions/upload-artifact@v4
