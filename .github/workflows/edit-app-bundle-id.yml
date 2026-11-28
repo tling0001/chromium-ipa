@@ -1,0 +1,382 @@
+name: Edit iOS App Bundle ID
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_mode:
+        description: Where to get the unsigned IPA
+        required: true
+        type: choice
+        default: latest_successful
+        options: [latest_successful, run_id, url]
+      variant:
+        description: Build variant
+        required: true
+        type: choice
+        default: webkit
+        options: [webkit, blink]
+      run_id:
+        description: Build workflow run ID (only for source_mode=run_id)
+        required: false
+        type: string
+      ipa_url:
+        description: Direct HTTPS URL to an unsigned IPA (only for source_mode=url)
+        required: false
+        type: string
+      bundle_id:
+        description: Required new main app bundle ID (valid reverse-DNS identifier; no com.tling0001 prefix required)
+        required: true
+        type: string
+      prerelease:
+        description: Mark the generated release as a prerelease
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: edit-ios-app-bundle-id
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Change bundle ID and Ad Hoc sign ${{ inputs.variant }} IPA
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SOURCE_MODE: ${{ inputs.source_mode }}
+      VARIANT: ${{ inputs.variant }}
+      SIGNING_MODE: adhoc
+      INPUT_RUN_ID: ${{ inputs.run_id }}
+      IPA_URL: ${{ inputs.ipa_url }}
+      IOS_BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
+    steps:
+      - name: Check out signing helper
+        uses: actions/checkout@v4
+
+      - name: Validate Apple API credentials and inputs
+        shell: bash
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+          APPLE_AUTO_SIGNING_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_P12_BASE64 }}
+          APPLE_AUTO_SIGNING_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "$APPLE_API_KEY_P8" ]] || { echo "::error::Missing APPLE_API_KEY_P8"; exit 1; }
+          [[ -n "$APPLE_API_KEY_ID" ]] || { echo "::error::Missing APPLE_API_KEY_ID"; exit 1; }
+          [[ -n "$APPLE_API_ISSUER_ID" ]] || { echo "::error::Missing APPLE_API_ISSUER_ID"; exit 1; }
+          if [[ -z "$APPLE_AUTO_SIGNING_P12_BASE64" || -z "$APPLE_AUTO_SIGNING_P12_PASSWORD" ]]; then
+            [[ -n "$GH_SECRETS_TOKEN" ]] || { echo "::error::First signing run requires GH_SECRETS_TOKEN (fine-grained PAT with repository Secrets: write permission) to save the generated certificate."; exit 1; }
+          fi
+          if [[ "$SOURCE_MODE" == "run_id" && ! "$INPUT_RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::Enter a numeric build run ID."; exit 1; fi
+          if [[ "$SOURCE_MODE" == "url" && ! "$IPA_URL" =~ ^https:// ]]; then echo "::error::ipa_url must be HTTPS."; exit 1; fi
+
+      - name: Resolve source build
+        id: source
+        if: ${{ inputs.source_mode != 'url' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="chromium-ios-$VARIANT-unsigned"
+          if [[ "$SOURCE_MODE" == "run_id" ]]; then
+            candidate_ids="$INPUT_RUN_ID"
+          else
+            candidate_ids="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-ios.yml/runs?status=success&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | .id')"
+          fi
+          selected=""
+          while IFS= read -r id; do
+            [[ -n "$id" ]] || continue
+            conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq '.conclusion')"
+            [[ "$conclusion" == "success" ]] || continue
+            artifact_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq ".artifacts[] | select(.name == \"$artifact\" and .expired == false) | .id" | head -n 1)"
+            if [[ -n "$artifact_id" ]]; then selected="$id"; break; fi
+          done <<< "$candidate_ids"
+          [[ -n "$selected" ]] || { echo "::error::No successful build has an unexpired $artifact artifact. Wait for the Chromium build to succeed, then retry."; exit 1; }
+          echo "run_id=$selected" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$artifact" >> "$GITHUB_OUTPUT"
+          echo "Using successful build run $selected ($artifact)"
+
+      - name: Download selected build artifact
+        if: ${{ inputs.source_mode != 'url' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.source.outputs.artifact_name }}
+          run-id: ${{ steps.source.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: source-artifact
+
+      - name: Download IPA from URL
+        if: ${{ inputs.source_mode == 'url' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source-artifact
+          curl --fail --location --retry 3 --retry-all-errors --output source-artifact/input.ipa "$IPA_URL"
+          file source-artifact/input.ipa | grep -qi 'zip archive' || { echo "::error::URL did not return an IPA/ZIP."; exit 1; }
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install signing dependencies
+        run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]' requests pynacl
+
+      - name: Create Apple profiles and sign IPA
+        shell: bash
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_AUTO_SIGNING_P12_BASE64: ${{ secrets.APPLE_AUTO_SIGNING_P12_BASE64 }}
+          APPLE_AUTO_SIGNING_P12_PASSWORD: ${{ secrets.APPLE_AUTO_SIGNING_P12_PASSWORD }}
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+          IOS_BUNDLE_ID_OVERRIDE: ${{ inputs.bundle_id }}
+        run: |
+          set -euo pipefail
+          IPA="$(find source-artifact -type f -name '*.ipa' -print -quit)"
+          [[ -n "$IPA" ]] || { echo "::error::No .ipa found in source artifact."; find source-artifact -type f; exit 1; }
+          mkdir -p output
+          python scripts/apple_sign_ipa.py "$IPA" "output/Chromium-iOS-$VARIANT-AdHoc.ipa"
+
+      - name: Upload signed IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-id-edited-${{ inputs.variant }}-adhoc-signed
+          path: output/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Prepare signed IPA for release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp "$(find output -maxdepth 1 -type f -name '*.ipa' -print -quit)" release/signed.ipa
+
+      - name: Read signed app metadata and create OTA manifest
+        id: metadata
+        shell: bash
+        env:
+          CUSTOM_MAIN_BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, plistlib, urllib.parse, zipfile
+
+          ipa = "release/signed.ipa"
+          with zipfile.ZipFile(ipa) as z:
+              app_plists = [
+                  n for n in z.namelist()
+                  if n.startswith("Payload/") and n.endswith(".app/Info.plist")
+                  and n.count("/") == 2
+              ]
+              if len(app_plists) != 1:
+                  raise SystemExit(f"Expected exactly one top-level app Info.plist; found {len(app_plists)}.")
+              info = plistlib.loads(z.read(app_plists[0]))
+              app_dir = app_plists[0].rsplit("/", 1)[0]
+              icon_candidates = [
+                  n for n in z.namelist()
+                  if n.startswith(app_dir + "/")
+                  and n.rsplit("/", 1)[-1] == "AppIcon60x60@2x.png"
+                  and ".appex/" not in n
+              ]
+              icon_path = min(icon_candidates, key=lambda n: (n.count("/"), len(n))) if icon_candidates else None
+              icon_bytes = z.read(icon_path) if icon_path else None
+              if icon_bytes:
+                  # Reject mislabeled/truncated assets before publishing them
+                  # as app-icon.png; browsers otherwise show a broken-image glyph.
+                  valid_png = (
+                      len(icon_bytes) >= 24
+                      and icon_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+                      and icon_bytes[12:16] == b"IHDR"
+                      and int.from_bytes(icon_bytes[16:20], "big") > 0
+                      and int.from_bytes(icon_bytes[20:24], "big") > 0
+                  )
+                  if not valid_png:
+                      print(f"::warning::Ignoring invalid PNG app icon at {icon_path}.")
+                      icon_bytes = None
+              localized_info = {}
+              for locale in ("en.lproj", "Base.lproj"):
+                  localized_path = f"{app_dir}/{locale}/InfoPlist.strings"
+                  if localized_path in z.namelist():
+                      try:
+                          localized_info[locale] = plistlib.loads(z.read(localized_path))
+                      except Exception:
+                          pass
+
+          bundle_id = str(info.get("CFBundleIdentifier") or "").strip()
+          app_name = str(info.get("CFBundleDisplayName") or "").strip()
+          if not app_name:
+              # Some apps keep their visible name in localized InfoPlist.strings.
+              for locale in ("en.lproj", "Base.lproj"):
+                  localized = localized_info.get(locale, {})
+                  app_name = str(localized.get("CFBundleDisplayName") or localized.get("CFBundleName") or "").strip()
+                  if app_name:
+                      break
+          if not app_name:
+              app_name = str(info.get("CFBundleName") or "").strip()
+          if not app_name:
+              # Last-resort readable fallback, never show the signing suffix.
+              app_name = bundle_id.removesuffix(".tling").split(".")[-1]
+          app_name = " ".join(app_name.split())
+          version = str(info.get("CFBundleShortVersionString") or info.get("CFBundleVersion") or "").strip()
+          minimum_ios_version = str(info.get("MinimumOSVersion") or "").strip()
+          if not bundle_id or not version:
+              raise SystemExit("The signed IPA is missing CFBundleIdentifier or app version metadata.")
+          custom_bundle_id = os.environ.get("CUSTOM_MAIN_BUNDLE_ID", "").strip()
+          if custom_bundle_id:
+              if bundle_id != custom_bundle_id:
+                  raise SystemExit(
+                      f"Signed main bundle ID '{bundle_id}' does not match requested custom ID '{custom_bundle_id}'."
+                  )
+          # The Chromium signing helper rewrites the main app and embedded
+          # bundle identifiers when bundle_id is supplied; validate that exact ID.
+
+          release_name = f"{bundle_id} - {version}"
+          ipa_name = f"{bundle_id}-{version}.ipa"
+          with open(ipa, "rb") as src, open("release/" + ipa_name, "wb") as dst:
+              dst.write(src.read())
+          if icon_bytes:
+              with open("release/app-icon.png", "wb") as icon_file:
+                  icon_file.write(icon_bytes)
+              print(f"Extracted app icon from {icon_path}")
+          else:
+              print("No AppIcon60x60@2x.png found in the main app bundle; publishing without an icon.")
+
+          # Git refs cannot contain spaces, so use the exact release-name
+          # components with the separator normalized to a hyphen.
+          tag = f"{bundle_id}-{version}"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          manifest_url = f"https://github.com/{repo}/releases/download/{tag}/manifest.plist"
+          install_url = f"itms-services://?action=download-manifest&url={urllib.parse.quote(manifest_url, safe='')}"
+          ipa_asset_url = f"https://github.com/{repo}/releases/download/{tag}/{urllib.parse.quote(ipa_name)}"
+          manifest = {
+              "items": [{
+                  "assets": [{"kind": "software-package", "url": ipa_asset_url}],
+                  "metadata": {
+                      "bundle-identifier": bundle_id,
+                      "bundle-version": version,
+                      "kind": "software",
+                      "title": app_name
+                  }
+              }]
+          }
+          with open("release/manifest.plist", "wb") as f:
+              plistlib.dump(manifest, f, fmt=plistlib.FMT_XML, sort_keys=False)
+
+          # Use one consistent sideloading flow for both signing modes.
+          # Normal Install is configured in Sideloadly Settings (not Advanced Options).
+          signing_mode = os.environ.get("SIGNING_MODE", "development").lower()
+          install_instructions = f"""**Install on iPhone or iPad**
+
+          1. Download `{ipa_name}` from this release.
+          2. Connect your iPhone or iPad to your computer and open **Sideloadly**.
+          3. Select the downloaded IPA.
+          4. In **Sideloadly Settings**, select **Normal Install**.
+          5. Start the installation and follow Sideloadly's prompts.
+
+          """
+          if signing_mode == "adhoc":
+              install_instructions += "Your device must be registered in the provisioning profile for this Ad Hoc build."
+          else:
+              install_instructions += "Your device must be registered and included in the signing team's Development provisioning profile."
+          notes = f"""## iOS installation
+
+          {install_instructions}
+
+          **App name:** {app_name}
+          **Bundle ID:** `{bundle_id}`
+          **App version:** `{version}`
+          **Minimum iOS version:** `{minimum_ios_version or "Not specified"}`
+          **Signing mode:** `{signing_mode}`
+
+          **Compatibility note:** Changing MinimumOSVersion only changes the app's declared deployment minimum. It does not backport APIs or rebuild bundled binaries; the app may still fail to launch or work on older iOS versions.
+
+          App icon: `app-icon.png` (included when the IPA contains AppIcon60x60@2x.png).
+          Assets: `{ipa_name}`, `manifest.plist`, and optional `app-icon.png`.
+          """
+          with open("release/release-notes.md", "w", encoding="utf-8") as f:
+              f.write(notes)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"app_name={app_name}\n")
+              f.write(f"bundle_id={bundle_id}\n")
+              f.write(f"version={version}\n")
+              f.write(f"release_name={release_name}\n")
+              f.write(f"ipa_name={ipa_name}\n")
+              f.write(f"tag={tag}\n")
+              f.write(f"manifest_url={manifest_url}\n")
+              f.write(f"ipa_asset_url={ipa_asset_url}\n")
+              f.write(f"icon_available={'true' if icon_bytes else 'false'}\n")
+          PY
+
+
+      - name: Create GitHub release and upload IPA + manifest
+        shell: bash
+        env:
+          RELEASE_NAME: ${{ steps.metadata.outputs.release_name }}
+          IPA_NAME: ${{ steps.metadata.outputs.ipa_name }}
+          TAG: ${{ steps.metadata.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          MANIFEST_URL: ${{ steps.metadata.outputs.manifest_url }}
+          IPA_ASSET_URL: ${{ steps.metadata.outputs.ipa_asset_url }}
+        run: |
+          set -euo pipefail
+          upload_assets=("release/$IPA_NAME#$IPA_NAME" "release/manifest.plist#manifest.plist")
+          if [[ -f release/app-icon.png ]]; then
+            upload_assets+=("release/app-icon.png#app-icon.png")
+          fi
+          args=("$TAG" "${upload_assets[@]}" --title "$RELEASE_NAME" --notes-file release/release-notes.md)
+          if [[ "$PRERELEASE" == "true" ]]; then args+=(--prerelease); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Re-running the same app version repairs the existing release instead
+            # of failing because its tag already exists.
+            gh release upload "$TAG" "${upload_assets[@]}" --clobber
+            gh release edit "$TAG" --title "$RELEASE_NAME" --notes-file release/release-notes.md
+          else
+            gh release create "${args[@]}"
+          fi
+
+          # Verify the public release URLs actually serve the expected files.
+          curl --fail --location --retry 3 --retry-all-errors --max-time 120 \
+            --output release/verified-manifest.plist "$MANIFEST_URL"
+          python - <<'PY'
+          import os, plistlib
+          with open("release/verified-manifest.plist", "rb") as f:
+              manifest = plistlib.load(f)
+          items = manifest.get("items") or []
+          if len(items) != 1:
+              raise SystemExit("OTA manifest must contain exactly one app item.")
+          assets = items[0].get("assets") or []
+          package_urls = [a.get("url") for a in assets if a.get("kind") == "software-package"]
+          if len(package_urls) != 1 or not package_urls[0].startswith("https://"):
+              raise SystemExit("OTA manifest has no single valid HTTPS software-package URL.")
+          if not items[0].get("metadata", {}).get("bundle-identifier") or not items[0].get("metadata", {}).get("bundle-version"):
+              raise SystemExit("OTA manifest is missing bundle identifier/version metadata.")
+          if package_urls[0] != os.environ["IPA_ASSET_URL"]:
+              raise SystemExit("OTA manifest IPA URL does not match the uploaded IPA asset URL.")
+          print("OTA manifest plist parsed and required metadata validated.")
+          PY
+          curl --fail --location --retry 3 --retry-all-errors --max-time 900 \
+            --output /dev/null "$IPA_ASSET_URL"
+          echo "Verified manifest URL: $MANIFEST_URL"
+          echo "Verified IPA URL: $IPA_ASSET_URL"
+
+      - name: Show published release
+        run: gh release view "${{ steps.metadata.outputs.tag }}" --json name,url,assets
+
+      - name: Clean up signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -rf apple-signing-work work source-artifact release
+          security delete-keychain "$RUNNER_TEMP/chromium-auto-sign.keychain-db" 2>/dev/null || true
