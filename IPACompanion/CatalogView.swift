@@ -50,7 +50,7 @@ struct CatalogView:View{
             }.tabItem{Label("Updates",systemImage:"arrow.up.circle")}.badge(model.updateApps.count)
         }
         .task{await model.load()}.refreshable{await model.load()}
-        .navigationDestination(item:$selected){app in ReleaseDetail(app:app,model:model)}
+        .navigationDestination(isPresented:Binding(get:{selected != nil},set:{if !$0{selected=nil}})){if let app=selected{ReleaseDetail(app:app,model:model)}}
     }
     @ViewBuilder private func catalogList(_ apps:[ReleaseApp])->some View{
         if model.loading && model.releases.isEmpty{ProgressView("Loading apps…")}
