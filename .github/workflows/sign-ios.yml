@@ -146,6 +146,15 @@ jobs:
           mkdir -p output
           python scripts/apple_sign_ipa.py "$IPA" "output/Chromium-iOS-$VARIANT-AdHoc.ipa"
 
+      - name: Upload signed IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromium-ios-${{ inputs.variant }}-adhoc-signed
+          path: output/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
       - name: Prepare signed IPA for release metadata
         shell: bash
         run: |
