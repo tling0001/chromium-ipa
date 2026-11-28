@@ -39,12 +39,26 @@ struct CatalogView:View{
         TabView{
             NavigationStack{
                 catalogList(filtered)
+                    .navigationDestination(for: Int.self) { appID in
+                        if let app = model.catalog.first(where: { $0.id == appID }) {
+                            ReleaseDetail(app: app, model: model)
+                        } else {
+                            ContentUnavailableView("App unavailable", systemImage: "app.dashed", description: Text("This release is no longer in the catalog."))
+                        }
+                    }
                     .navigationTitle("IPA Library")
                     .searchable(text:$query,prompt:"Search apps")
                     .toolbar{ToolbarItem(placement:.topBarTrailing){Button{Task{await model.load()}}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain)}}
             }.tabItem{Label("Catalog",systemImage:"square.grid.2x2")}
             NavigationStack{
                 updatesList
+                    .navigationDestination(for: Int.self) { appID in
+                        if let app = model.catalog.first(where: { $0.id == appID }) {
+                            ReleaseDetail(app: app, model: model)
+                        } else {
+                            ContentUnavailableView("App unavailable", systemImage: "app.dashed", description: Text("This release is no longer in the catalog."))
+                        }
+                    }
                     .navigationTitle("Updates")
                     .toolbar{ToolbarItem(placement:.topBarTrailing){Button{Task{await model.load()}}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain)}}
             }.tabItem{Label("Updates",systemImage:"arrow.up.circle")}.badge(model.updateApps.count)
@@ -85,7 +99,7 @@ struct AppListRow:View{
     @ObservedObject var model:CatalogModel
     var body:some View{
         HStack(spacing:12){
-            NavigationLink(destination:ReleaseDetail(app:app,model:model)){
+            NavigationLink(value: app.id) {
                 AppRow(app:app,icon:model.icon(for:app),trackedVersion:model.trackedVersion(app),updateAvailable:model.hasUpdate(app))
                     .contentShape(Rectangle())
             }
@@ -153,7 +167,7 @@ struct ReleaseDetail:View{
     @ObservedObject var model:CatalogModel
     @State private var installedVersion=""
     var body:some View{
-        NavigationStack{List{
+        List{
             Section{
                 HStack(spacing:12){
                     AsyncImage(url:(model.icon(for:app) ?? app.icon)?.browser_download_url){image in
@@ -184,6 +198,8 @@ struct ReleaseDetail:View{
             }
             Section("Limitations"){Text("iOS cannot automatically enumerate all installed apps or silently replace app binaries. Tracking is manual. OTA installation may replace an existing app only when signing, bundle ID and provisioning are compatible.")}
             if let notes=app.body,!notes.isEmpty{Section("Release notes"){Markdown(Self.unescapeMarkdown(notes)).textSelection(.enabled)}}
-        }.navigationTitle(app.appName).navigationBarTitleDisplayMode(.inline)}
+        }
+        .navigationTitle(app.appName)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
