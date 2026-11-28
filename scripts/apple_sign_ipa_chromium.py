@@ -189,9 +189,29 @@ def main():
     bundles=[p for p in root.rglob("*") if p.is_dir() and p.suffix in (".app",".appex")]+[root]
     bundles=sorted(set(bundles),key=lambda p:len(p.parts),reverse=True)
 
+    # Optionally rebrand the root bundle identifier and preserve suffixes for
+    # extensions (e.g. .ShareExtension). This makes legacy upstream IPAs usable.
+    override=env("IOS_BUNDLE_ID_OVERRIDE")
+    original_root=bid(root)
+    if override:
+        if not re.fullmatch(r"com\\.tling0001\\.[A-Za-z0-9.-]+",override):
+            raise RuntimeError("Custom bundle ID must be a valid identifier under com.tling0001.")
+        if override==original_root: print("Bundle ID override matches original; no rewrite needed.")
+        else:
+            for bundle in bundles:
+                old=bid(bundle)
+                if old==original_root: new=override
+                elif old.startswith(original_root+"."): new=override+old[len(original_root):]
+                else: raise RuntimeError(f"Cannot safely map nested bundle ID {old} from root {original_root}.")
+                plist_path=bundle/"Info.plist"
+                plist=plistlib.loads(plist_path.read_bytes())
+                plist["CFBundleIdentifier"]=new
+                plist_path.write_bytes(plistlib.dumps(plist,fmt=plistlib.FMT_XML,sort_keys=True))
+                print(f"Rewrote bundle ID: {old} -> {new}")
+
     # Older release IPAs retain upstream identifiers that this developer
     # team cannot register. Reject them before creating profiles/certificates.
-    expected_prefix=env("IOS_APP_BUNDLE_ID_PREFIX","com.tling0001").rstrip(".")+"."
+    expected_prefix="com.tling0001."
     identifiers=[bid(bundle) for bundle in bundles]
     foreign=sorted({identifier for identifier in identifiers if not identifier.startswith(expected_prefix)})
     if foreign:
