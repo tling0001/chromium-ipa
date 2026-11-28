@@ -49,7 +49,8 @@ struct CatalogView:View{
                     .toolbar{ToolbarItem(placement:.topBarTrailing){Button{Task{await model.load()}}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain)}}
             }.tabItem{Label("Updates",systemImage:"arrow.up.circle")}.badge(model.updateApps.count)
         }
-        .task{await model.load()}.refreshable{await model.load()}.sheet(item:$selected){app in ReleaseDetail(app:app,model:model).presentationDetents([.medium,.large]).presentationDragIndicator(.visible)}
+        .task{await model.load()}.refreshable{await model.load()}
+        .navigationDestination(item:$selected){app in ReleaseDetail(app:app,model:model)}
     }
     @ViewBuilder private func catalogList(_ apps:[ReleaseApp])->some View{
         if model.loading && model.releases.isEmpty{ProgressView("Loading apps…")}
