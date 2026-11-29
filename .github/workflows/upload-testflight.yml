@@ -61,8 +61,9 @@ jobs:
             echo "::error::Missing existing Apple API secrets."
             exit 1
           }
-          python3 -m pip install --quiet PyJWT cryptography requests
-          python3 <<'PY'
+          python3 -m venv asc-venv
+          asc-venv/bin/python -m pip install --quiet PyJWT cryptography requests
+          asc-venv/bin/python <<'PY'
           import os, time, jwt, requests
           key_id=os.environ["API_KEY_ID"]
           issuer=os.environ["API_ISSUER_ID"]
