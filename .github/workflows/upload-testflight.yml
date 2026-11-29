@@ -6,6 +6,15 @@ on:
         description: Direct URL to a signed IPA file
         required: true
         type: string
+      app_name:
+        description: App name used if App Store Connect app record needs creating
+        required: false
+        type: string
+        default: Atmos
+      sku:
+        description: SKU for a newly created App Store Connect record (optional)
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -21,6 +30,7 @@ jobs:
           test -s upload.ipa
           unzip -tq upload.ipa
       - name: Validate IPA and extract metadata
+        id: metadata
         run: |
           set -euo pipefail
           mkdir -p extracted
@@ -31,8 +41,50 @@ jobs:
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO")
           VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO")
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO")
+          APP_NAME=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$INFO" || true)
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "Bundle ID: $BUNDLE_ID"
           echo "Version: $VERSION ($BUILD)"
+      - name: Ensure App Store Connect app record exists
+        env:
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          BUNDLE_ID: ${{ steps.metadata.outputs.bundle_id }}
+          APP_NAME: ${{ inputs.app_name }}
+          SKU_INPUT: ${{ inputs.sku }}
+        run: |
+          set -euo pipefail
+          [[ -n "$API_KEY_ID" && -n "$API_ISSUER_ID" && -n "$API_PRIVATE_KEY" ]] || {
+            echo "::error::Missing existing Apple API secrets."
+            exit 1
+          }
+          python3 -m pip install --quiet PyJWT cryptography requests
+          python3 <<'PY'
+          import os, time, jwt, requests
+          key_id=os.environ["API_KEY_ID"]
+          issuer=os.environ["API_ISSUER_ID"]
+          private_key=os.environ["API_PRIVATE_KEY"]
+          bundle=os.environ["BUNDLE_ID"]
+          name=os.environ.get("APP_NAME") or bundle.split(".")[-1]
+          sku=os.environ.get("SKU_INPUT") or bundle.replace(".", "-")
+          token=jwt.encode({"iss":issuer,"iat":int(time.time()),"exp":int(time.time())+1200,"aud":"appstoreconnect-v1"},private_key,algorithm="ES256",headers={"kid":key_id,"typ":"JWT"})
+          headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+          base="https://api.appstoreconnect.apple.com/v1"
+          existing=requests.get(base+"/apps",headers=headers,params={"filter[bundleId]":bundle,"limit":1},timeout=60)
+          existing.raise_for_status()
+          if existing.json().get("data"):
+              print("App Store Connect app record already exists.")
+              exit(0)
+          payload={"data":{"type":"apps","attributes":{"name":name,"bundleId":bundle,"sku":sku,"primaryLocale":"en-US"}}}
+          created=requests.post(base+"/apps",headers=headers,json=payload,timeout=60)
+          if not created.ok:
+              print("App record creation failed:",created.status_code,created.text)
+              created.raise_for_status()
+          print("Created App Store Connect app record for",bundle)
+          PY
       - name: Upload to App Store Connect / TestFlight
         env:
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -40,11 +92,6 @@ jobs:
           API_PRIVATE_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
           set -euo pipefail
-          [[ -n "$API_KEY_ID" && -n "$API_ISSUER_ID" && -n "$API_PRIVATE_KEY" ]] || {
-            echo "::error::Missing existing Apple API secrets (APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, APPLE_API_KEY_P8)."
-            exit 1
-          }
-          # Materialize the existing .p8 secret into altool's expected location.
           mkdir -p "$HOME/.private_keys"
           KEY_FILE="$HOME/.private_keys/AuthKey_${API_KEY_ID}.p8"
           printf '%s' "$API_PRIVATE_KEY" > "$KEY_FILE"
