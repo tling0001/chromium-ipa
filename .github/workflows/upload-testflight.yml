@@ -6,10 +6,6 @@ on:
         description: Direct URL to a signed IPA file
         required: true
         type: string
-      release_notes:
-        description: Optional notes for TestFlight
-        required: false
-        type: string
 permissions:
   contents: read
 jobs:
@@ -21,7 +17,7 @@ jobs:
           IPA_URL: ${{ inputs.ipa_url }}
         run: |
           set -euo pipefail
-          curl -fL --retry 3 "$IPA_URL" -o upload.ipa
+          curl -fL --retry 3 --retry-all-errors "$IPA_URL" -o upload.ipa
           test -s upload.ipa
           unzip -tq upload.ipa
       - name: Validate IPA and extract metadata
@@ -37,24 +33,21 @@ jobs:
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO")
           echo "Bundle ID: $BUNDLE_ID"
           echo "Version: $VERSION ($BUILD)"
-          echo "APP_BUNDLE_ID=$BUNDLE_ID" >> "$GITHUB_ENV"
-          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "APP_BUILD=$BUILD" >> "$GITHUB_ENV"
       - name: Upload to App Store Connect / TestFlight
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
           set -euo pipefail
-          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY" ]; then
-            echo "Configure ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY repository secrets."
+          [[ -n "$API_KEY_ID" && -n "$API_ISSUER_ID" && -n "$API_PRIVATE_KEY" ]] || {
+            echo "::error::Missing existing Apple API secrets (APPLE_API_KEY_ID, APPLE_API_ISSUER_ID, APPLE_API_KEY_P8)."
             exit 1
-          fi
-          mkdir -p ~/.private_keys
-          KEY_FILE="$HOME/.private_keys/AuthKey_${ASC_KEY_ID}.p8"
-          printf '%s' "$ASC_PRIVATE_KEY" > "$KEY_FILE"
+          }
+          # Materialize the existing .p8 secret into altool's expected location.
+          mkdir -p "$HOME/.private_keys"
+          KEY_FILE="$HOME/.private_keys/AuthKey_${API_KEY_ID}.p8"
+          printf '%s' "$API_PRIVATE_KEY" > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
           xcrun altool --upload-app --type ios --file upload.ipa \
-            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
-            --verbose
+            --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID" --verbose
