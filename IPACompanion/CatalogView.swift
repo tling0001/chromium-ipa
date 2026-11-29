@@ -30,7 +30,15 @@ final class CatalogModel: ObservableObject {
             .sorted { ($0.published_at ?? "") > ($1.published_at ?? "") }.first?.icon
     }
     var trackedApps:[ReleaseApp]{catalog.filter{isTracked($0)}}
-    var updateApps:[ReleaseApp]{trackedApps.filter{hasUpdate($0)}}
+    var updateApps:[ReleaseApp]{
+        var result=trackedApps.filter{hasUpdate($0)}
+        if let companionUpdate, !result.contains(where:{$0.bundleID == companionUpdate.bundleID}) { result.append(companionUpdate) }
+        return result
+    }
+    func updateAvailable(_ app:ReleaseApp)->Bool {
+        if app.bundleID == "com.tling0001.IPACompanion" { return companionUpdate != nil }
+        return hasUpdate(app)
+    }
 }
 
 struct CatalogView:View{
@@ -102,13 +110,13 @@ struct AppListRow:View{
     var body:some View{
         HStack(spacing:12){
             NavigationLink(value: app.id) {
-                AppRow(app:app,icon:model.icon(for:app),trackedVersion:model.trackedVersion(app),updateAvailable:model.hasUpdate(app))
+                AppRow(app:app,icon:model.icon(for:app),trackedVersion:model.trackedVersion(app),updateAvailable:model.updateAvailable(app))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .frame(maxWidth:.infinity,alignment:.leading)
             if app.signingMode.replacingOccurrences(of:" ",with:"") == "adhoc" {
-                if let ota=app.otaURL { InstallPill(url:ota) }
+                if let ota=app.otaURL { InstallPill(url:ota, title: model.updateAvailable(app) ? "Update" : "Install") }
                 else { Text("Unavailable").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal,10).frame(height:26).accessibilityLabel("Install unavailable: no valid Ad Hoc manifest") }
             }
         }
