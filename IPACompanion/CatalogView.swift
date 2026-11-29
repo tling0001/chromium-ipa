@@ -6,6 +6,7 @@ final class CatalogModel: ObservableObject {
     @Published var releases:[ReleaseApp]=[]
     @Published var loading=false
     @Published var error:String?
+    @Published var companionUpdate:ReleaseApp?
     @Published var tracked:[String:String]=UserDefaults.standard.dictionary(forKey:"trackedVersions") as? [String:String] ?? [:]
     private let endpoint=URL(string:"https://api.github.com/repos/tling0001/chromium-ipa/releases?per_page=100")!
     func track(_ app:ReleaseApp,installedVersion:String){tracked[app.bundleID ?? app.appName]=installedVersion;UserDefaults.standard.set(tracked,forKey:"trackedVersions")}
@@ -19,6 +20,7 @@ final class CatalogModel: ObservableObject {
     }
     func load() async{guard !loading else{return};loading=true;error=nil;defer{loading=false}
         do{var request=URLRequest(url:endpoint);request.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept");let(data,response)=try await URLSession.shared.data(for:request);guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.badServerResponse)};releases=try JSONDecoder().decode([ReleaseApp].self,from:data).filter{$0.ipa != nil && $0.bundleID != nil}
+            companionUpdate = releases.filter { $0.bundleID == "com.tling0001.IPACompanion" && compareVersions($0.appVersion ?? $0.tag_name, "1.3") > 0 }.sorted { ($0.published_at ?? "") > ($1.published_at ?? "") }.first
         }catch{self.error="Unable to load releases: \(error.localizedDescription)"}
     }
     var catalog:[ReleaseApp]{Dictionary(grouping:releases,by:{$0.bundleID ?? $0.appName}).values.compactMap{$0.sorted{($0.published_at ?? "") > ($1.published_at ?? "")}.first}.sorted{($0.published_at ?? "") > ($1.published_at ?? "")}}
