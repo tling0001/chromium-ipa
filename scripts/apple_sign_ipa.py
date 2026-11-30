@@ -293,7 +293,7 @@ def signing_cert(apple,work,certificate_type,mode):
     # are not yet populated, reuse the previous generic distribution pair.
     legacy_pair=(P12_SECRET,PASS_SECRET)
     if mode in ("adhoc","appstore") and not b64 and not pw:
-        legacy_b64,legacy_pw=env(*legacy_pair)
+        legacy_b64,legacy_pw=env(P12_SECRET),env(PASS_SECRET)
         if legacy_b64 and legacy_pw:
             print("Using legacy distribution identity as a migration source for "+mode+" signing.")
             b64,pw=legacy_b64,legacy_pw
