@@ -114,7 +114,7 @@ class EntitlementSigningTests(unittest.TestCase):
         )
         self.assertEqual(
             signer.normalized_root_bundle_id("com.example.Reader"),
-            "com.example.Reader.tling",
+            "com.example.Reader",
         )
 
     def test_app_id_names_use_bundle_display_names_without_project_prefix(self):
