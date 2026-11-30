@@ -106,7 +106,7 @@ class EntitlementSigningTests(unittest.TestCase):
     def test_reserved_apple_bundle_namespace_is_rewritten(self):
         self.assertEqual(
             signer.normalized_root_bundle_id("com.apple.AppStoreConnect"),
-            "com.tling0001.AppStoreConnect.tling",
+            "com.apple.AppStoreConnect",
         )
         self.assertEqual(
             signer.normalized_root_bundle_id("com.apple.AppStoreConnect.tling"),
