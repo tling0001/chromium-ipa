@@ -289,6 +289,14 @@ def signing_cert(apple,work,certificate_type,mode):
     if mode not in secret_map: raise RuntimeError("Unsupported signing mode: "+mode)
     p12_secret,pass_secret=secret_map[mode]
     b64,pw=env(p12_secret),env(pass_secret)
+    # Compatibility migration: if the newly dedicated distribution secrets
+    # are not yet populated, reuse the previous generic distribution pair.
+    legacy_pair=(P12_SECRET,PASS_SECRET)
+    if mode in ("adhoc","appstore") and not b64 and not pw:
+        legacy_b64,legacy_pw=env(*legacy_pair)
+        if legacy_b64 and legacy_pw:
+            print("Using legacy distribution identity as a migration source for "+mode+" signing.")
+            b64,pw=legacy_b64,legacy_pw
     if bool(b64)!=bool(pw): raise RuntimeError(f"Both {p12_secret} and {pass_secret} secrets must exist together.")
     if b64:
         p12=work/"saved.p12"; p12.write_bytes(base64.b64decode(b64))
@@ -300,6 +308,10 @@ def signing_cert(apple,work,certificate_type,mode):
             # an explicit false value; Apple exposes expiration separately.
             if s==serial and a.get("activated") is not False:
                 print(f"Reusing saved Apple {certificate_type} certificate:", c["id"])
+                if mode in ("adhoc","appstore"):
+                    gh_secret(p12_secret,base64.b64encode(p12.read_bytes()).decode())
+                    gh_secret(pass_secret,pw)
+                    print("Persisted certificate under the dedicated "+mode+" secrets.")
                 return p12,pw,c["id"]
         print("Saved certificate was not found in Apple's current certificate list; checking before requesting another.")
         # Never request another distribution certificate when Apple says one
