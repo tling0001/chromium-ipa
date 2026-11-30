@@ -116,5 +116,4 @@ jobs:
           KEY_FILE="$HOME/.private_keys/AuthKey_${API_KEY_ID}.p8"
           printf '%s' "$API_PRIVATE_KEY" > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
-          xcrun altool --upload-app --type ios --file upload-appstore.ipa \
-            --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID" --verbose
+          xcrun altool --upload-app --type ios --file upload-appstore.ipa --api-key "$API_KEY_ID" --api-issuer "$API_ISSUER_ID" --verbose
