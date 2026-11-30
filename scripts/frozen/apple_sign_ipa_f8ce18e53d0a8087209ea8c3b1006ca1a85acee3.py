@@ -234,6 +234,9 @@ def main():
         profile=profile_dir/filename
         data=apple.profile("Chromium Ad Hoc "+identifier,app_id,cert_id,[d["id"] for d in enabled],profile)
         print(f"Created Ad Hoc profile for {identifier} ({data.get('id')}).")
+        profile_secret_name="APPLE_AUTO_ADHOC_PROFILE_"+__import__("hashlib").sha256(identifier.encode()).hexdigest()[:12].upper()+"_BASE64"
+        gh_secret(profile_secret_name,base64.b64encode(profile.read_bytes()).decode())
+        print(f"Persisted Ad Hoc profile secret for {identifier}: {profile_secret_name}")
     # Sign nested Mach-O code before extensions and the main application.
     code=[]
     for p in root.rglob("*"):
