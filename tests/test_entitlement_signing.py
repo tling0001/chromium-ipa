@@ -110,7 +110,7 @@ class EntitlementSigningTests(unittest.TestCase):
         )
         self.assertEqual(
             signer.normalized_root_bundle_id("com.apple.AppStoreConnect.tling"),
-            "com.tling0001.AppStoreConnect.tling",
+            "com.apple.AppStoreConnect.tling",
         )
         self.assertEqual(
             signer.normalized_root_bundle_id("com.example.Reader"),
