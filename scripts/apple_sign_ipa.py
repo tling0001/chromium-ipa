@@ -194,7 +194,7 @@ class Apple:
         der=work/"dist.cer"; der.write_bytes(base64.b64decode(x["attributes"]["certificateContent"]))
         cert=work/"dist.pem"; run("openssl","x509","-inform","DER","-in",str(der),"-out",str(cert))
         password=secrets.token_urlsafe(30); p12=work/"signing.p12"
-        run("openssl","pkcs12","-export","-inkey",str(key),"-in",str(cert),"-out",str(p12),"-passout","pass:"+password,"-name",f"Chromium iOS {label}")
+        run("openssl","pkcs12","-export","-legacy","-inkey",str(key),"-in",str(cert),"-out",str(p12),"-passout","pass:"+password,"-name",f"Chromium iOS {label}")
         print(f"Created {certificate_type} certificate:",x["attributes"].get("serialNumber",""))
         return p12,password
     def profile(self,name,bid_id,cert_id,device_ids,path,profile_type,required_entitlements=()):
@@ -807,7 +807,14 @@ def main():
     run("security","create-keychain","-p",kp,str(keychain))
     run("security","set-keychain-settings","-lut","21600",str(keychain))
     run("security","unlock-keychain","-p",kp,str(keychain))
-    run("security","import",str(p12),"-k",str(keychain),"-P",pw,"-T","/usr/bin/codesign","-T","/usr/bin/security")
+    # macOS Keychain import can reject OpenSSL 3 PKCS#12 files using modern PBES2
+    # algorithms. Re-export the identity using legacy-compatible P12 encryption.
+    compat_key=work/"compat-key.pem"; compat_cert=work/"compat-cert.pem"; compat_p12=work/"compat-signing.p12"
+    run("openssl","pkcs12","-in",str(p12),"-nocerts","-nodes","-passin","pass:"+pw,"-out",str(compat_key))
+    run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+pw,"-out",str(compat_cert))
+    compat_pw=secrets.token_urlsafe(30)
+    run("openssl","pkcs12","-export","-legacy","-inkey",str(compat_key),"-in",str(compat_cert),"-out",str(compat_p12),"-passout","pass:"+compat_pw)
+    run("security","import",str(compat_p12),"-k",str(keychain),"-P",compat_pw,"-T","/usr/bin/codesign","-T","/usr/bin/security")
     run("security","set-key-partition-list","-S","apple-tool:,apple:","-s","-k",kp,str(keychain))
     run("security","list-keychains","-d","user","-s",str(keychain))
     ident=run("security","find-identity","-v","-p","codesigning",str(keychain),capture=True)
