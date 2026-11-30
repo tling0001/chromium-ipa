@@ -284,10 +284,10 @@ def cert_serial(p12,password,work):
     run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+password,"-out",str(pem))
     return normalize_serial(run("openssl","x509","-in",str(pem),"-noout","-serial",capture=True).strip().split("=",1)[-1])
 
-def signing_cert(apple,work,certificate_type):
-    is_development=certificate_type=="IOS_DEVELOPMENT"
-    p12_secret=DEV_P12_SECRET if is_development else P12_SECRET
-    pass_secret=DEV_PASS_SECRET if is_development else PASS_SECRET
+def signing_cert(apple,work,certificate_type,mode):
+    secret_map={"development": (DEV_P12_SECRET,DEV_PASS_SECRET), "adhoc": ("APPLE_AUTO_ADHOC_SIGNING_P12_BASE64","APPLE_AUTO_ADHOC_SIGNING_P12_PASSWORD"), "appstore": ("APPLE_AUTO_APPSTORE_SIGNING_P12_BASE64","APPLE_AUTO_APPSTORE_SIGNING_P12_PASSWORD")}
+    if mode not in secret_map: raise RuntimeError("Unsupported signing mode: "+mode)
+    p12_secret,pass_secret=secret_map[mode]
     b64,pw=env(p12_secret),env(pass_secret)
     if bool(b64)!=bool(pw): raise RuntimeError(f"Both {p12_secret} and {pass_secret} secrets must exist together.")
     if b64:
@@ -811,7 +811,7 @@ def main():
 
     # Provisioning starts only after the IPA's IDs pass the ownership check
     # and all bundle identifiers have been rewritten.
-    p12,pw,cert_id=signing_cert(apple,work,certificate_type)
+    p12,pw,cert_id=signing_cert(apple,work,certificate_type,mode)
 
     # Import only after signing_cert has returned a real P12 and password.
     # Keep keychain creation after IPA ownership validation as well, so a
