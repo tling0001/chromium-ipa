@@ -196,7 +196,12 @@ class Apple:
         der=work/"dist.cer"; der.write_bytes(base64.b64decode(x["attributes"]["certificateContent"]))
         cert=work/"dist.pem"; run("openssl","x509","-inform","DER","-in",str(der),"-out",str(cert))
         password=secrets.token_urlsafe(30); p12=work/"signing.p12"
-        run("openssl","pkcs12","-export","-legacy","-inkey",str(key),"-in",str(cert),"-out",str(p12),"-passout","pass:"+password,"-name",f"Chromium iOS {label}")
+        # Portably export PKCS12: LibreSSL may reject OpenSSL's -legacy option.
+        args=("openssl","pkcs12","-export","-inkey",str(key),"-in",str(cert),"-out",str(p12),"-passout","pass:"+password,"-name",f"Chromium iOS {label}")
+        try:
+            run("openssl","pkcs12","-export","-legacy",*args[3:])
+        except subprocess.CalledProcessError:
+            run(*args)
         print(f"Created {certificate_type} certificate:",x["attributes"].get("serialNumber",""))
         return p12,password
     def profile(self,name,bid_id,cert_id,device_ids,path,profile_type,required_entitlements=()):
