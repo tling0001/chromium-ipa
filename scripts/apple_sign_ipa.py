@@ -844,7 +844,11 @@ def main():
     run("openssl","pkcs12","-in",str(p12),"-nocerts","-nodes","-passin","pass:"+pw,"-out",str(compat_key))
     run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+pw,"-out",str(compat_cert))
     compat_pw=secrets.token_urlsafe(30)
-    run("openssl","pkcs12","-export","-legacy","-inkey",str(compat_key),"-in",str(compat_cert),"-out",str(compat_p12),"-passout","pass:"+compat_pw)
+    compat_args=("openssl","pkcs12","-export","-inkey",str(compat_key),"-in",str(compat_cert),"-out",str(compat_p12),"-passout","pass:"+compat_pw)
+    try:
+        run("openssl","pkcs12","-export","-legacy",*compat_args[3:])
+    except subprocess.CalledProcessError:
+        run(*compat_args)
     run("security","import",str(compat_p12),"-k",str(keychain),"-P",compat_pw,"-T","/usr/bin/codesign","-T","/usr/bin/security")
     run("security","set-key-partition-list","-S","apple-tool:,apple:","-s","-k",kp,str(keychain))
     run("security","list-keychains","-d","user","-s",str(keychain))
