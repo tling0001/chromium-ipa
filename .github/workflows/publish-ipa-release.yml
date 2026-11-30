@@ -302,7 +302,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          curl --fail --location --retry 3 --retry-all-errors --max-time 120 \\
+          curl --fail --location --retry 3 --retry-all-errors --max-time 120 \
             --output release/app-icon.png "$APP_ICON_URL"
 
       - name: Create GitHub release and upload IPA + manifest
