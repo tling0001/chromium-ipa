@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automate Apple Ad Hoc provisioning and sign an iOS IPA using a Team API key."""
+"""Automate Apple provisioning and signing for iOS IPAs using a Team API key."""
 from __future__ import annotations
 import base64, hashlib, json, os, re, secrets, subprocess, sys, time
 from datetime import datetime, timezone
@@ -188,7 +188,7 @@ class Apple:
     def create_cert(self,work,certificate_type):
         key=work/"signing.key"; csr=work/"signing.csr"
         run("openssl","genrsa","-out",str(key),"2048")
-        label="Development" if certificate_type=="IOS_DEVELOPMENT" else "Ad Hoc Distribution"
+        label="Development" if certificate_type=="IOS_DEVELOPMENT" else ("App Store Distribution" if certificate_type=="IOS_DISTRIBUTION" else "Ad Hoc Distribution")
         run("openssl","req","-new","-key",str(key),"-out",str(csr),"-subj",f"/CN=Chromium iOS {label}")
         x=self.req("POST","/certificates",json={"data":{"type":"certificates","attributes":{"certificateType":certificate_type,"csrContent":csr.read_text()}}})["data"]
         der=work/"dist.cer"; der.write_bytes(base64.b64decode(x["attributes"]["certificateContent"]))
@@ -238,7 +238,7 @@ class Apple:
                 profile_entitlements={}
             required_profile_keys=set(required_entitlements)
             if (attrs.get("profileState")=="ACTIVE" and expiry and expiry>now
-                    and cert_id in certs and devices==expected_devices
+                    and cert_id in certs and (profile_type=="IOS_APP_STORE" or devices==expected_devices)
                     and profile_content
                     and required_profile_keys.issubset(profile_entitlements)):
                 print(f"Reusing newest active {profile_type} profile {data['id']} for {bid_id} ({name}).")
@@ -253,10 +253,10 @@ class Apple:
             pid=data["id"]
             print(f"Deleting stale {profile_type} profile {pid} for {bid_id}; it will be regenerated.")
             self.req("DELETE",f"/profiles/{pid}")
-        body={"data":{"type":"profiles","attributes":{"name":name,"profileType":profile_type},"relationships":{
-            "bundleId":{"data":{"type":"bundleIds","id":bid_id}},
-            "certificates":{"data":[{"type":"certificates","id":cert_id}]},
-            "devices":{"data":[{"type":"devices","id":d} for d in device_ids]}}}}
+        relationships={"bundleId":{"data":{"type":"bundleIds","id":bid_id}},"certificates":{"data":[{"type":"certificates","id":cert_id}]}}
+        if profile_type!="IOS_APP_STORE":
+            relationships["devices"]={"data":[{"type":"devices","id":d} for d in device_ids]}
+        body={"data":{"type":"profiles","attributes":{"name":name,"profileType":profile_type},"relationships":relationships}}
         x=self.req("POST","/profiles",json=body)["data"]
         path.write_bytes(base64.b64decode(x["attributes"]["profileContent"]))
         return x
@@ -620,11 +620,14 @@ def sign_bundle(bundle,profile,identity,work,enabled_udids,team_id,expected_get_
     if not expiry or expiry.timestamp() <= time.time():
         raise RuntimeError(f"Provisioning profile for {identifier} is missing an expiration date or has expired.")
     provisioned=data.get("ProvisionedDevices")
-    if data.get("ProvisionsAllDevices") is True or not isinstance(provisioned,list) or not provisioned:
-        raise RuntimeError(f"Provisioning profile for {identifier} is not a device-scoped Ad Hoc profile.")
-    missing=sorted(set(enabled_udids)-set(provisioned))
-    if missing:
-        raise RuntimeError(f"Provisioning profile for {identifier} omits {len(missing)} enabled registered device(s): {', '.join(missing)}")
+    if expected_get_task_allow:
+        if data.get("ProvisionsAllDevices") is True or not isinstance(provisioned,list) or not provisioned:
+            raise RuntimeError(f"Provisioning profile for {identifier} is not a device-scoped Development/Ad Hoc profile.")
+        missing=sorted(set(enabled_udids)-set(provisioned))
+        if missing:
+            raise RuntimeError(f"Provisioning profile for {identifier} omits {len(missing)} enabled registered device(s): {', '.join(missing)}")
+    elif data.get("ProvisionsAllDevices") is True or provisioned:
+        raise RuntimeError(f"Provisioning profile for {identifier} is not an App Store distribution profile.")
     if allowed.get("get-task-allow") is not expected_get_task_allow:
         expected="enable" if expected_get_task_allow else "disable"
         raise RuntimeError(f"Provisioning profile for {identifier} does not explicitly {expected} get-task-allow for this signing mode.")
@@ -655,12 +658,12 @@ def sign_bundle(bundle,profile,identity,work,enabled_udids,team_id,expected_get_
         raise RuntimeError(f"Final code signature metadata mismatch for {identifier}: {signature[-1800:]}")
 
 def main():
-    if len(sys.argv) not in (3,4,5): raise SystemExit("usage: apple_sign_ipa.py INPUT.ipa OUTPUT.ipa [adhoc|development] [CUSTOM_MAIN_BUNDLE_ID]")
-    mode=(sys.argv[3] if len(sys.argv)==4 else env("SIGNING_MODE","adhoc")).lower()
-    if mode not in ("adhoc","development"):
-        raise RuntimeError("SIGNING_MODE must be either 'adhoc' or 'development'.")
+    if len(sys.argv) not in (3,4,5): raise SystemExit("usage: apple_sign_ipa.py INPUT.ipa OUTPUT.ipa [adhoc|development|appstore] [CUSTOM_MAIN_BUNDLE_ID]")
+    mode=(sys.argv[3] if len(sys.argv)>=4 else env("SIGNING_MODE","adhoc")).lower()
+    if mode not in ("adhoc","development","appstore"):
+        raise RuntimeError("SIGNING_MODE must be 'adhoc', 'development', or 'appstore'.")
     certificate_type="IOS_DEVELOPMENT" if mode=="development" else "IOS_DISTRIBUTION"
-    profile_type="IOS_APP_DEVELOPMENT" if mode=="development" else "IOS_APP_ADHOC"
+    profile_type={"development":"IOS_APP_DEVELOPMENT","adhoc":"IOS_APP_ADHOC","appstore":"IOS_APP_STORE"}[mode]
     expected_get_task_allow=(mode=="development")
     app_groups_raw=env("APP_GROUPS_OVERRIDE")
     app_groups_override=None
@@ -687,11 +690,15 @@ def main():
     if not source.is_file(): raise RuntimeError("Input IPA does not exist: "+str(source))
     work=Path("apple-signing-work").resolve(); work.mkdir(parents=True,exist_ok=True)
     apple=Apple()
-    devices=apple.devices()
-    enabled=[d for d in devices if d.get("attributes",{}).get("status")=="ENABLED"]
-    if not enabled: raise RuntimeError("No ENABLED iOS devices registered with this Apple team.")
-    if len(enabled)>100: raise RuntimeError(f"Found {len(enabled)} enabled iOS devices; Ad Hoc profiles support at most 100.")
-    print(f"Including all {len(enabled)} enabled registered iOS devices; no UDID input is needed.")
+    enabled=[]
+    if mode!="appstore":
+        devices=apple.devices()
+        enabled=[d for d in devices if d.get("attributes",{}).get("status")=="ENABLED"]
+        if not enabled: raise RuntimeError("No ENABLED iOS devices registered with this Apple team.")
+        if len(enabled)>100: raise RuntimeError(f"Found {len(enabled)} enabled iOS devices; Ad Hoc profiles support at most 100.")
+        print(f"Including all {len(enabled)} enabled registered iOS devices; no UDID input is needed.")
+    else:
+        print("App Store signing: device registration is not required.")
     unpack=work/"unpacked"; unpack.mkdir(exist_ok=True)
     run("ditto","-x","-k",str(source),str(unpack))
     payload=unpack/"Payload"; roots=list(payload.glob("*.app"))
@@ -918,7 +925,7 @@ def main():
             print(f"::notice::Source entitlement {key!r} has no automatic App Store Connect capability mapping. The profile will be checked for authorization; managed/custom entitlements may require prior Apple approval or manual portal configuration.")
         filename=re.sub(r"[^A-Za-z0-9_.-]","_",identifier)+".mobileprovision"
         profile=profile_dir/filename
-        profile_label="Development" if mode=="development" else "Ad Hoc"
+        profile_label={"development":"Development","adhoc":"Ad Hoc","appstore":"App Store"}[mode]
         app_name=display_names_by_updated.get(identifier,identifier.rsplit(".",1)[-1])
         required_profile_entitlements=[
             key for key in requested
@@ -974,7 +981,7 @@ def main():
     for bundle in bundles:
         profile=profile_dir/(re.sub(r"[^A-Za-z0-9_.-]","_",bid(bundle))+".mobileprovision")
         identifier=bid(bundle)
-        sign_bundle(bundle,profile,identity,work,{d.get('attributes',{}).get('udid') for d in enabled},team_id,expected_get_task_allow,source_entitlements_by_updated.get(identifier,{}),skipped_entitlements_by_bundle.get(identifier,set()),registered_app_ids.get(identifier,identifier),app_groups_override)
+        sign_bundle(bundle,profile,identity,work,{d.get('attributes',{}).get('udid') for d in enabled} if mode!="appstore" else set(),team_id,expected_get_task_allow,source_entitlements_by_updated.get(identifier,{}),skipped_entitlements_by_bundle.get(identifier,set()),registered_app_ids.get(identifier,identifier),app_groups_override)
 
     # Verify each Mach-O independently after its containing bundles have been
     # signed, then verify the complete app seal recursively.
@@ -991,7 +998,8 @@ def main():
     run("ditto","-c","-k","--sequesterRsrc","--keepParent",str(payload),str(out))
     print(run("shasum","-a","256",str(out),capture=True).strip())
     nested_status="not re-signed" if skip_nested_code_signing else "signed and verified"
-    print(f"{mode.capitalize()} IPA packaged; nested Mach-O/framework code {nested_status}. {len(macho_files)} Mach-O file(s), {len(frameworks)} framework(s), {len(bundles)} app/extension bundle(s), {len(enabled)} registered enabled devices.")
+    device_summary=f"{len(enabled)} registered enabled devices" if mode!="appstore" else "no device registration required"
+    print(f"{mode.capitalize()} IPA packaged; nested Mach-O/framework code {nested_status}. {len(macho_files)} Mach-O file(s), {len(frameworks)} framework(s), {len(bundles)} app/extension bundle(s), {device_summary}.")
     if is_chromium:
         print("If App Group warnings appeared, register group.com.tling0001.chrome and group.com.tling0001.common in Certificates, Identifiers & Profiles, then assign both groups to every Chromium app/extension App ID before relying on cross-extension sharing.")
 
