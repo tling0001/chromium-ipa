@@ -273,10 +273,14 @@ def gh_secret(name,value):
     if not r.ok: raise RuntimeError(f"Cannot persist {name}: {r.status_code} {r.text[:1000]}")
     print("Saved encrypted repository secret:",name)
 
+def normalize_serial(value):
+    value=re.sub(r"[^0-9A-Fa-f]","",str(value or "")).upper()
+    return value.lstrip("0") or "0"
+
 def cert_serial(p12,password,work):
     pem=work/"stored-cert.pem"
     run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+password,"-out",str(pem))
-    return run("openssl","x509","-in",str(pem),"-noout","-serial",capture=True).strip().split("=",1)[-1].lstrip("0").upper() or "0"
+    return normalize_serial(run("openssl","x509","-in",str(pem),"-noout","-serial",capture=True).strip().split("=",1)[-1])
 
 def signing_cert(apple,work,certificate_type):
     is_development=certificate_type=="IOS_DEVELOPMENT"
@@ -289,7 +293,7 @@ def signing_cert(apple,work,certificate_type):
         run("openssl","pkcs12","-in",str(p12),"-passin","pass:"+pw,"-noout")
         serial=cert_serial(p12,pw,work)
         for c in apple.certs(certificate_type):
-            a=c.get("attributes",{}); s=(a.get("serialNumber") or "").replace(":","").lstrip("0").upper() or "0"
+            a=c.get("attributes",{}); s=normalize_serial(a.get("serialNumber"))
             # Missing "activated" is not evidence of revocation. Only reject
             # an explicit false value; Apple exposes expiration separately.
             if s==serial and a.get("activated") is not False:
