@@ -182,9 +182,11 @@ class Apple:
         print(f"Enabled capability: {capability}")
         return True
     def certs(self,certificate_type):
-        # Do not request/require the undocumented "activated" field: the
-        # Certificates API may omit it even for a valid current certificate.
-        return self.pages(f"/certificates?filter[certificateType]={certificate_type}&limit=200&fields[certificates]=certificateType,serialNumber,expirationDate")
+        # Avoid a fields projection here: Apple may omit serialNumber in the
+        # projected response on some accounts/API versions, preventing the
+        # saved P12 from being matched and triggering an unnecessary create.
+        records=self.pages(f"/certificates?filter[certificateType]={certificate_type}&limit=200")
+        return records
     def create_cert(self,work,certificate_type):
         key=work/"signing.key"; csr=work/"signing.csr"
         run("openssl","genrsa","-out",str(key),"2048")
@@ -300,6 +302,14 @@ def signing_cert(apple,work,certificate_type):
                 print(f"Reusing saved Apple {certificate_type} certificate:", c["id"])
                 return p12,pw,c["id"]
         print("Saved certificate was not found in Apple's current certificate list; checking before requesting another.")
+        # Never request another distribution certificate when Apple says one
+        # already exists: this team may have hit its certificate limit. Fail
+        # with a helpful diagnostic instead of a predictable HTTP 409.
+        existing=apple.certs(certificate_type)
+        if existing:
+            serials=[normalize_serial(item.get("attributes",{}).get("serialNumber")) for item in existing]
+            print("Apple currently lists "+str(len(existing))+" "+certificate_type+" certificate(s); serials: "+", ".join(serials))
+            raise RuntimeError("Saved P12 does not match any currently listed Apple certificate. Apple already has certificates of this type, so automatic creation is blocked. Restore the matching P12/password secret or carefully rotate/revoke a certificate in the Apple Developer portal.")
     p12,pw=apple.create_cert(work,certificate_type); serial=cert_serial(p12,pw,work); found=None
     for c in apple.certs(certificate_type):
         a=c.get("attributes",{}); s=(a.get("serialNumber") or "").replace(":","").lstrip("0").upper() or "0"
