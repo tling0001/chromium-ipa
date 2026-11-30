@@ -636,7 +636,7 @@ def profile_plist(path,work):
     raw=run("security","cms","-D","-i",str(path),capture=True)
     return plistlib.loads(raw.encode())
 
-def sign_bundle(bundle,profile,identity,work,enabled_udids,team_id,expected_get_task_allow,source_entitlements,skipped_entitlements=None,registered_app_id=None,app_groups_override=None):
+def sign_bundle(bundle,profile,identity,work,enabled_udids,team_id,expected_get_task_allow,expected_profile_type,source_entitlements,skipped_entitlements=None,registered_app_id=None,app_groups_override=None):
     data=profile_plist(profile,work); allowed=data.get("Entitlements",{})
     identifier=bid(bundle); appid=allowed.get("application-identifier","")
     prefix=appid.split(".",1)[0]
@@ -651,14 +651,23 @@ def sign_bundle(bundle,profile,identity,work,enabled_udids,team_id,expected_get_
     if not expiry or expiry.timestamp() <= time.time():
         raise RuntimeError(f"Provisioning profile for {identifier} is missing an expiration date or has expired.")
     provisioned=data.get("ProvisionedDevices")
-    if expected_get_task_allow:
+    if expected_profile_type=="IOS_APP_DEVELOPMENT":
         if data.get("ProvisionsAllDevices") is True or not isinstance(provisioned,list) or not provisioned:
-            raise RuntimeError(f"Provisioning profile for {identifier} is not a device-scoped Development/Ad Hoc profile.")
+            raise RuntimeError(f"Provisioning profile for {identifier} is not a device-scoped Development profile.")
         missing=sorted(set(enabled_udids)-set(provisioned))
         if missing:
             raise RuntimeError(f"Provisioning profile for {identifier} omits {len(missing)} enabled registered device(s): {', '.join(missing)}")
-    elif data.get("ProvisionsAllDevices") is True or provisioned:
-        raise RuntimeError(f"Provisioning profile for {identifier} is not an App Store distribution profile.")
+    elif expected_profile_type=="IOS_APP_ADHOC":
+        if data.get("ProvisionsAllDevices") is True or not isinstance(provisioned,list) or not provisioned:
+            raise RuntimeError(f"Provisioning profile for {identifier} is not a device-scoped Ad Hoc distribution profile.")
+        missing=sorted(set(enabled_udids)-set(provisioned))
+        if missing:
+            raise RuntimeError(f"Ad Hoc profile for {identifier} omits {len(missing)} enabled registered device(s): {', '.join(missing)}")
+    elif expected_profile_type=="IOS_APP_STORE":
+        if data.get("ProvisionsAllDevices") is True or provisioned:
+            raise RuntimeError(f"Provisioning profile for {identifier} is not an App Store distribution profile.")
+    else:
+        raise RuntimeError(f"Unsupported expected provisioning profile type: {expected_profile_type!r}")
     if allowed.get("get-task-allow") is not expected_get_task_allow:
         expected="enable" if expected_get_task_allow else "disable"
         raise RuntimeError(f"Provisioning profile for {identifier} does not explicitly {expected} get-task-allow for this signing mode.")
@@ -1027,7 +1036,7 @@ def main():
     for bundle in bundles:
         profile=profile_dir/(re.sub(r"[^A-Za-z0-9_.-]","_",bid(bundle))+".mobileprovision")
         identifier=bid(bundle)
-        sign_bundle(bundle,profile,identity,work,{d.get('attributes',{}).get('udid') for d in enabled} if mode!="appstore" else set(),team_id,expected_get_task_allow,source_entitlements_by_updated.get(identifier,{}),skipped_entitlements_by_bundle.get(identifier,set()),registered_app_ids.get(identifier,identifier),app_groups_override)
+        sign_bundle(bundle,profile,identity,work,{d.get('attributes',{}).get('udid') for d in enabled} if mode!="appstore" else set(),team_id,expected_get_task_allow,profile_type,source_entitlements_by_updated.get(identifier,{}),skipped_entitlements_by_bundle.get(identifier,set()),registered_app_ids.get(identifier,identifier),app_groups_override)
 
     # Verify each Mach-O independently after its containing bundles have been
     # signed, then verify the complete app seal recursively.
