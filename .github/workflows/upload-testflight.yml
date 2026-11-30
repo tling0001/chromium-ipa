@@ -49,35 +49,40 @@ jobs:
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "Bundle ID: $BUNDLE_ID"
           echo "Version: $VERSION ($BUILD)"
-      - name: Verify App Store Connect app record exists
+      - name: Find or create App Store Connect app record
         env:
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
           API_PRIVATE_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
           BUNDLE_ID: ${{ steps.metadata.outputs.bundle_id }}
+          APP_NAME_INPUT: ${{ inputs.app_name }}
+          SKU_INPUT: ${{ inputs.sku }}
         run: |
           set -euo pipefail
-          [[ -n "$API_KEY_ID" && -n "$API_ISSUER_ID" && -n "$API_PRIVATE_KEY" ]] || {
-            echo "::error::Missing existing Apple API secrets."
-            exit 1
-          }
+          [[ -n "$API_KEY_ID" && -n "$API_ISSUER_ID" && -n "$API_PRIVATE_KEY" ]] || { echo "::error::Missing Apple API secrets."; exit 1; }
           python3 -m venv asc-venv
           asc-venv/bin/python -m pip install --quiet PyJWT cryptography requests
           asc-venv/bin/python <<'PY'
-          import os, time, jwt, requests
-          key_id=os.environ["API_KEY_ID"]
-          issuer=os.environ["API_ISSUER_ID"]
-          private_key=os.environ["API_PRIVATE_KEY"]
-          bundle=os.environ["BUNDLE_ID"]
-          token=jwt.encode({"iss":issuer,"iat":int(time.time()),"exp":int(time.time())+1200,"aud":"appstoreconnect-v1"},private_key,algorithm="ES256",headers={"kid":key_id,"typ":"JWT"})
-          headers={"Authorization":"Bearer "+token}
-          response=requests.get("https://api.appstoreconnect.apple.com/v1/apps",headers=headers,params={"filter[bundleId]":bundle,"limit":1},timeout=60)
-          response.raise_for_status()
-          if not response.json().get("data"):
-              print("App Store Connect does not contain an app record for "+bundle+".")
-              print("Create the app record manually in App Store Connect first; the API key cannot create app records.")
-              raise SystemExit(1)
-          print("App Store Connect app record found for "+bundle+".")
+          import os,time,jwt,requests
+          kid=os.environ["API_KEY_ID"]; issuer=os.environ["API_ISSUER_ID"]; key=os.environ["API_PRIVATE_KEY"]
+          bundle=os.environ["BUNDLE_ID"]; name=os.environ.get("APP_NAME_INPUT","").strip() or bundle.split(".")[-1]
+          sku=os.environ.get("SKU_INPUT","").strip() or bundle.replace(".","-")
+          token=jwt.encode({"iss":issuer,"iat":int(time.time()),"exp":int(time.time())+1200,"aud":"appstoreconnect-v1"},key,algorithm="ES256",headers={"kid":kid,"typ":"JWT"})
+          s=requests.Session(); s.headers.update({"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+          url="https://api.appstoreconnect.apple.com/v1/apps"
+          r=s.get(url,params={"filter[bundleId]":bundle,"limit":1},timeout=60); r.raise_for_status()
+          data=r.json().get("data",[])
+          if data:
+              print("Existing App Store Connect app record found:",data[0]["id"])
+          else:
+              b=s.get("https://api.appstoreconnect.apple.com/v1/bundleIds",params={"filter[identifier]":bundle,"limit":1},timeout=60); b.raise_for_status()
+              ids=b.json().get("data",[])
+              if not ids:
+                  raise SystemExit("No registered App ID exists for this bundle identifier.")
+              payload={"data":{"type":"apps","attributes":{"name":name,"bundleId":bundle,"sku":sku,"primaryLocale":"en-US"},"relationships":{"bundleId":{"data":{"type":"bundleIds","id":ids[0]["id"]}}}}}
+              created=s.post(url,json=payload,timeout=60)
+              if not created.ok: raise SystemExit("App record creation failed: "+str(created.status_code)+" "+created.text[:2000])
+              print("Created App Store Connect app record:",created.json()["data"]["id"])
           PY
       - name: Sign IPA for App Store distribution
         env:
