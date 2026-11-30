@@ -21,6 +21,8 @@ jobs:
   upload:
     runs-on: macos-26
     steps:
+      - name: Checkout repository signing helper
+        uses: actions/checkout@v4
       - name: Download signed IPA
         env:
           IPA_URL: ${{ inputs.ipa_url }}
