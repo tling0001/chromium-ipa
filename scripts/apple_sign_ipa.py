@@ -950,6 +950,10 @@ def main():
             profile,profile_type,required_profile_entitlements
         )
         print(f"Created {profile_label} profile for {identifier} ({data.get('id')}).")
+        profile_secret_prefix={"adhoc":"APPLE_AUTO_ADHOC_PROFILE","development":"APPLE_AUTO_DEVELOPMENT_PROFILE","appstore":"APPLE_AUTO_APPSTORE_PROFILE"}[mode]
+        profile_secret_name=profile_secret_prefix+"_"+hashlib.sha256(identifier.encode()).hexdigest()[:12].upper()+"_BASE64"
+        gh_secret(profile_secret_name,base64.b64encode(profile.read_bytes()).decode())
+        print(f"Persisted {profile_label} profile secret for {identifier}: {profile_secret_name}")
         if app_groups_override is not None:
             profile_groups=profile_plist(profile,work).get("Entitlements",{}).get("com.apple.security.application-groups",[])
             missing_groups=[group for group in app_groups_override if not isinstance(profile_groups,list) or not any(_profile_value_allows(grant,group) for grant in profile_groups)]
