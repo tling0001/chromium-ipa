@@ -85,6 +85,19 @@ jobs:
               if not created.ok: raise SystemExit("App record creation failed: "+str(created.status_code)+" "+created.text[:2000])
               print("Created App Store Connect app record:",created.json()["data"]["id"])
           PY
+      - name: Assign a unique App Store build number
+        run: |
+          set -euo pipefail
+          APP=$(find extracted/Payload -maxdepth 1 -name '*.app' -type d -print -quit)
+          test -n "$APP"
+          INFO="$APP/Info.plist"
+          ORIGINAL_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO")
+          BUILD_NUMBER=$(python3 -c 'import time; print(int(time.time() * 1000))')
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$INFO"
+          rm -f upload-versioned.ipa
+          (cd extracted && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/upload-versioned.ipa")
+          mv upload-versioned.ipa upload.ipa
+          echo "Updated CFBundleVersion from $ORIGINAL_BUILD to $BUILD_NUMBER to guarantee a new App Store Connect build."
       - name: Sign IPA for App Store distribution
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
