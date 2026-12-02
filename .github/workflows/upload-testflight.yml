@@ -109,7 +109,29 @@ jobs:
             BUILD_NUMBER=$(python3 -c 'import time; print(int(time.time() * 1000))')
             echo "Generated unique CFBundleVersion: $BUILD_NUMBER"
           fi
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$INFO"
+          # Update the main app and every embedded app/extension bundle.
+          # ITMS-90473 requires each .appex CFBundleVersion to match its containing app.
+          while IFS= read -r -d '' BUNDLE; do
+            BUNDLE_INFO="$BUNDLE/Info.plist"
+            if [[ -f "$BUNDLE_INFO" ]] && /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$BUNDLE_INFO" >/dev/null 2>&1; then
+              PREVIOUS=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$BUNDLE_INFO")
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$BUNDLE_INFO"
+              echo "Updated $(basename "$BUNDLE") CFBundleVersion: $PREVIOUS -> $BUILD_NUMBER"
+            fi
+          done < <(find "$APP" -type d \( -name '*.app' -o -name '*.appex' \) -print0)
+
+          # Fail before signing if any embedded bundle still has a different build number.
+          while IFS= read -r -d '' BUNDLE; do
+            BUNDLE_INFO="$BUNDLE/Info.plist"
+            if [[ -f "$BUNDLE_INFO" ]] && /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$BUNDLE_INFO" >/dev/null 2>&1; then
+              ACTUAL=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$BUNDLE_INFO")
+              if [[ "$ACTUAL" != "$BUILD_NUMBER" ]]; then
+                echo "::error::CFBundleVersion mismatch in $BUNDLE: expected $BUILD_NUMBER, found $ACTUAL"
+                exit 1
+              fi
+            fi
+          done < <(find "$APP" -type d \( -name '*.app' -o -name '*.appex' \) -print0)
+
           rm -f upload-versioned.ipa
           (cd extracted && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/upload-versioned.ipa")
           mv upload-versioned.ipa upload.ipa
