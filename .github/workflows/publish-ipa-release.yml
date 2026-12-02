@@ -397,7 +397,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: published-release-files-${{ strategy.job-index }}
-          path: release/*
+          path: release/${{ steps.metadata.outputs.ipa_name }}
           if-no-files-found: error
           retention-days: 30
 
