@@ -6,8 +6,8 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
-      ipa_url:
-        description: Direct HTTPS URL to an IPA to re-identify, sign using the selected mode, and release
+      ipa_urls:
+        description: One or more direct HTTPS IPA URLs, separated by commas. Each IPA is signed and published as its own release.
         required: false
         type: string
         default: ''
@@ -53,14 +53,46 @@ permissions:
   contents: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      ipa_matrix: ${{ steps.urls.outputs.ipa_matrix }}
+    steps:
+      - name: Prepare IPA URL matrix
+        id: urls
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IPA_URLS: ${{ inputs.ipa_urls || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            echo 'ipa_matrix=[""]' >> "$GITHUB_OUTPUT"
+          else
+            python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          urls = [part.strip() for part in os.environ.get("IPA_URLS", "").split(",") if part.strip()]
+          if not urls:
+              raise SystemExit("Enter at least one HTTPS IPA URL.")
+          invalid = [url for url in urls if not url.startswith("https://")]
+          if invalid:
+              raise SystemExit("Every IPA URL must use HTTPS: " + ", ".join(invalid))
+          print("ipa_matrix=" + json.dumps(urls, separators=(",", ":")))
+          PY
+          fi
+
   publish:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        ipa_url: ${{ fromJSON(needs.prepare.outputs.ipa_matrix) }}
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     name: Sign and publish IPA (automatic Ad Hoc for companion builds)
     runs-on: macos-15
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      IPA_URL: ${{ inputs.ipa_url || '' }}
       SIGNING_MODE: ${{ inputs.signing_mode || 'adhoc' }}
     steps:
       - name: Check out signing helper
@@ -77,6 +109,8 @@ jobs:
 
       - name: Prepare input IPA
         shell: bash
+        env:
+          IPA_URL: ${{ matrix.ipa_url }}
         run: |
           set -euo pipefail
           mkdir -p release
@@ -359,9 +393,46 @@ jobs:
       - name: Show published release
         run: gh release view "${{ steps.metadata.outputs.tag }}" --json name,url,assets
 
+      - name: Save this IPA's published files for the combined workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-release-files-${{ strategy.job-index }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Clean up signing material
         if: always()
         shell: bash
         run: |
           rm -rf apple-signing-work work release
           security delete-keychain "$RUNNER_TEMP/chromium-auto-sign.keychain-db" 2>/dev/null || true
+
+  package-artifact:
+    name: Package all published files into one ZIP artifact
+    needs: publish
+    if: success()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download files from every IPA release job
+        uses: actions/download-artifact@v4
+        with:
+          pattern: published-release-files-*
+          path: release-artifacts
+          merge-multiple: false
+
+      - name: Create one ZIP containing all published files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d release-artifacts
+          zip -qr published-ipa-files.zip release-artifacts
+          test -s published-ipa-files.zip
+
+      - name: Upload combined ZIP as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-ipa-files
+          path: published-ipa-files.zip
+          if-no-files-found: error
+          retention-days: 30
