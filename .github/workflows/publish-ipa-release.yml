@@ -89,7 +89,7 @@ jobs:
         ipa_url: ${{ fromJSON(needs.prepare.outputs.ipa_matrix) }}
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     name: Sign and publish IPA (automatic Ad Hoc for companion builds)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
