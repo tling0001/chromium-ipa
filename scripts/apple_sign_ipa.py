@@ -286,7 +286,7 @@ def normalize_serial(value):
 
 def cert_serial(p12,password,work):
     pem=work/"stored-cert.pem"
-    run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+password,"-out",str(pem))
+    run("openssl","pkcs12","-legacy","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+password,"-out",str(pem))
     return normalize_serial(run("openssl","x509","-in",str(pem),"-noout","-serial",capture=True).strip().split("=",1)[-1])
 
 def signing_cert(apple,work,certificate_type,mode):
@@ -305,7 +305,7 @@ def signing_cert(apple,work,certificate_type,mode):
     if bool(b64)!=bool(pw): raise RuntimeError(f"Both {p12_secret} and {pass_secret} secrets must exist together.")
     if b64:
         p12=work/"saved.p12"; p12.write_bytes(base64.b64decode(b64))
-        run("openssl","pkcs12","-in",str(p12),"-passin","pass:"+pw,"-noout")
+        run("openssl","pkcs12","-legacy","-in",str(p12),"-passin","pass:"+pw,"-noout")
         serial=cert_serial(p12,pw,work)
         for c in apple.certs(certificate_type):
             a=c.get("attributes",{}); s=normalize_serial(a.get("serialNumber"))
@@ -850,8 +850,8 @@ def main():
     # macOS Keychain import can reject OpenSSL 3 PKCS#12 files using modern PBES2
     # algorithms. Re-export the identity using legacy-compatible P12 encryption.
     compat_key=work/"compat-key.pem"; compat_cert=work/"compat-cert.pem"; compat_p12=work/"compat-signing.p12"
-    run("openssl","pkcs12","-in",str(p12),"-nocerts","-nodes","-passin","pass:"+pw,"-out",str(compat_key))
-    run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+pw,"-out",str(compat_cert))
+    run("openssl","pkcs12","-legacy","-in",str(p12),"-nocerts","-nodes","-passin","pass:"+pw,"-out",str(compat_key))
+    run("openssl","pkcs12","-legacy","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+pw,"-out",str(compat_cert))
     compat_pw=secrets.token_urlsafe(30)
     compat_args=("openssl","pkcs12","-export","-inkey",str(compat_key),"-in",str(compat_cert),"-out",str(compat_p12),"-passout","pass:"+compat_pw)
     try:
@@ -867,7 +867,7 @@ def main():
     identity=m.group(1)
     # Read the Apple Team ID from the actual signing certificate, not from the profile.
     cert_file=work/"signing-cert.pem"
-    run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+pw,"-out",str(cert_file))
+    run("openssl","pkcs12","-legacy","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+pw,"-out",str(cert_file))
     subject=run("openssl","x509","-in",str(cert_file),"-noout","-subject",capture=True)
     team_match=re.search(r"OU\s*=\s*([A-Z0-9]+)",subject)
     team_id=team_match.group(1) if team_match else env("APPLE_TEAM_ID")
