@@ -50,6 +50,7 @@ struct ReleaseApp: Identifiable, Decodable {
             guard let colon = line.firstIndex(of: ":") else { continue }
             var rawLabel = String(line[..<colon])
             rawLabel = rawLabel.replacingOccurrences(of: #"^\s*[-*]\s*"#, with: "", options: .regularExpression)
+            rawLabel = rawLabel.replacingOccurrences(of: #"\\([*_~`])"#, with: "$1", options: .regularExpression)
             let normalizedLabel = rawLabel
                 .replacingOccurrences(of: "*", with: "")
                 .replacingOccurrences(of: "_", with: "")
@@ -65,6 +66,7 @@ struct ReleaseApp: Identifiable, Decodable {
 
     private static func clean(_ input: String) -> String {
         var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        value = value.replacingOccurrences(of: #"\\([*_~`])"#, with: "$1", options: .regularExpression)
         value = value.replacingOccurrences(of: "**", with: "")
         value = value.replacingOccurrences(of: "__", with: "")
         value = value.replacingOccurrences(of: "`", with: "")
