@@ -263,16 +263,6 @@ struct ReleaseDetail:View{
                 LabeledContent("Version",value:app.appVersion ?? app.tag_name)
                 if let date=app.published_at{LabeledContent("Published",value:date)}
             }
-            Section("Track this app"){
-                if let saved=model.trackedVersion(app){LabeledContent("Installed version",value:saved);if model.hasUpdate(app){Label("Update available",systemImage:"arrow.up.circle.fill").foregroundStyle(.orange)};Button("Remove tracking",role:.destructive){model.untrack(app)}}
-                else{TextField("Installed version (e.g. 1.2.3)",text:$installedVersion).textInputAutocapitalization(.never);Button("Save installed version"){model.track(app,installedVersion:installedVersion.trimmingCharacters(in:.whitespaces))}.disabled(installedVersion.trimmingCharacters(in:.whitespaces).isEmpty);Text("Tracking is stored locally.").font(.footnote).foregroundStyle(.secondary)}
-            }
-            Section("Install / Update"){
-                if let ipa=app.ipa{Link("Download IPA",destination:ipa.browser_download_url)}
-                Link("View release on GitHub",destination:app.html_url)
-            }
-            Section("Limitations"){Text("iOS cannot automatically enumerate all installed apps or silently replace app binaries. Tracking is manual. OTA installation may replace an existing app only when signing, bundle ID and provisioning are compatible.")}
-            if let notes=app.body,!notes.isEmpty{Section("Release notes"){Markdown(Self.unescapeMarkdown(notes)).textSelection(.enabled)}}
             if includePublisher && !publisherApps.isEmpty {
                 Section {
                     ForEach(publisherApps) { related in
@@ -287,6 +277,16 @@ struct ReleaseDetail:View{
                     }
                 }
             }
+            Section("Track this app"){
+                if let saved=model.trackedVersion(app){LabeledContent("Installed version",value:saved);if model.hasUpdate(app){Label("Update available",systemImage:"arrow.up.circle.fill").foregroundStyle(.orange)};Button("Remove tracking",role:.destructive){model.untrack(app)}}
+                else{TextField("Installed version (e.g. 1.2.3)",text:$installedVersion).textInputAutocapitalization(.never);Button("Save installed version"){model.track(app,installedVersion:installedVersion.trimmingCharacters(in:.whitespaces))}.disabled(installedVersion.trimmingCharacters(in:.whitespaces).isEmpty);Text("Tracking is stored locally.").font(.footnote).foregroundStyle(.secondary)}
+            }
+            Section("Install / Update"){
+                if let ipa=app.ipa{Link("Download IPA",destination:ipa.browser_download_url)}
+                Link("View release on GitHub",destination:app.html_url)
+            }
+            Section("Limitations"){Text("iOS cannot automatically enumerate all installed apps or silently replace app binaries. Tracking is manual. OTA installation may replace an existing app only when signing, bundle ID and provisioning are compatible.")}
+            if let notes=app.body,!notes.isEmpty{Section("Release notes"){Markdown(Self.unescapeMarkdown(notes)).textSelection(.enabled)}}
         }
     }
 
