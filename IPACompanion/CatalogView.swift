@@ -8,7 +8,7 @@ final class CatalogModel: ObservableObject {
     @Published var error:String?
     @Published var companionUpdate:ReleaseApp?
     @Published var tracked:[String:String]=UserDefaults.standard.dictionary(forKey:"trackedVersions") as? [String:String] ?? [:]
-    private let endpoint=URL(string:"https://api.github.com/repos/tling0001/chromium-ipa/releases?per_page=100")!
+    private let endpoint="https://api.github.com/repos/tling0001/chromium-ipa/releases"
     func track(_ app:ReleaseApp,installedVersion:String){tracked[app.bundleID ?? app.appName]=installedVersion;UserDefaults.standard.set(tracked,forKey:"trackedVersions")}
     func untrack(_ app:ReleaseApp){tracked.removeValue(forKey:app.bundleID ?? app.appName);UserDefaults.standard.set(tracked,forKey:"trackedVersions")}
     func trackedVersion(_ app:ReleaseApp)->String?{tracked[app.bundleID ?? app.appName]}
@@ -18,10 +18,40 @@ final class CatalogModel: ObservableObject {
         let a=lhs.split(whereSeparator:{ !$0.isNumber }).compactMap{Int($0)},b=rhs.split(whereSeparator:{ !$0.isNumber }).compactMap{Int($0)}
         for i in 0..<max(a.count,b.count){let x=i<a.count ? a[i]:0,y=i<b.count ? b[i]:0;if x != y{return x>y ? 1:-1}};return 0
     }
-    func load() async{guard !loading else{return};loading=true;error=nil;defer{loading=false}
-        do{var request=URLRequest(url:endpoint);request.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept");let(data,response)=try await URLSession.shared.data(for:request);guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.badServerResponse)};releases=try JSONDecoder().decode([ReleaseApp].self,from:data).filter{$0.ipa != nil && $0.bundleID != nil}
-            companionUpdate = releases.filter { $0.bundleID == "com.tling0001.IPACompanion" && compareVersions($0.appVersion ?? $0.tag_name, "1.3") > 0 }.sorted { ($0.published_at ?? "") > ($1.published_at ?? "") }.first
-        }catch{self.error="Unable to load releases: \(error.localizedDescription)"}
+    func load() async {
+        guard !loading else { return }
+        loading = true
+        error = nil
+        defer { loading = false }
+
+        do {
+            var allReleases: [ReleaseApp] = []
+            // Match the website catalog: fetch up to 10 pages of 100 releases.
+            // GitHub's releases endpoint returns only one page per request.
+            for page in 1...10 {
+                guard let url = URL(string: "\(endpoint)?per_page=100&page=\(page)") else {
+                    throw URLError(.badURL)
+                }
+                var request = URLRequest(url: url)
+                request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                request.setValue("IPA-Library-SwiftUI", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                    throw URLError(.badServerResponse)
+                }
+                let batch = try JSONDecoder().decode([ReleaseApp].self, from: data)
+                allReleases.append(contentsOf: batch)
+                if batch.count < 100 { break }
+            }
+
+            releases = allReleases.filter { $0.ipa != nil && $0.bundleID != nil }
+            companionUpdate = releases
+                .filter { $0.bundleID == "com.tling0001.IPACompanion" && compareVersions($0.appVersion ?? $0.tag_name, "1.3") > 0 }
+                .sorted { ($0.published_at ?? "") > ($1.published_at ?? "") }
+                .first
+        } catch {
+            self.error = "Unable to load releases: \(error.localizedDescription)"
+        }
     }
     var catalog:[ReleaseApp]{Dictionary(grouping:releases,by:{$0.bundleID ?? $0.appName}).values.compactMap{$0.sorted{($0.published_at ?? "") > ($1.published_at ?? "")}.first}.sorted{($0.published_at ?? "") > ($1.published_at ?? "")}}
     func icon(for app:ReleaseApp)->ReleaseApp.Asset? {
