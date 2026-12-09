@@ -9,6 +9,7 @@ final class CatalogModel: ObservableObject {
     @Published var companionUpdate:ReleaseApp?
     @Published var tracked:[String:String]=UserDefaults.standard.dictionary(forKey:"trackedVersions") as? [String:String] ?? [:]
     private let endpoint="https://api.github.com/repos/tling0001/chromium-ipa/releases"
+    private static let installedCompanionVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     func track(_ app:ReleaseApp,installedVersion:String){tracked[app.bundleID ?? app.appName]=installedVersion;UserDefaults.standard.set(tracked,forKey:"trackedVersions")}
     func untrack(_ app:ReleaseApp){tracked.removeValue(forKey:app.bundleID ?? app.appName);UserDefaults.standard.set(tracked,forKey:"trackedVersions")}
     func trackedVersion(_ app:ReleaseApp)->String?{tracked[app.bundleID ?? app.appName]}
@@ -46,7 +47,7 @@ final class CatalogModel: ObservableObject {
 
             releases = allReleases.filter { $0.ipa != nil && $0.bundleID != nil }
             companionUpdate = releases
-                .filter { $0.bundleID == "com.tling0001.IPACompanion" && compareVersions($0.appVersion ?? $0.tag_name, "1.3") > 0 }
+                .filter { $0.bundleID == "com.tling0001.IPACompanion" && compareVersions($0.appVersion ?? $0.tag_name, Self.installedCompanionVersion) > 0 }
                 .sorted { ($0.published_at ?? "") > ($1.published_at ?? "") }
                 .first
         } catch {
@@ -216,10 +217,10 @@ struct ReleaseDetail:View{
     private var publisherApps: [ReleaseApp] {
         guard let publisherKey else { return [] }
         return model.catalog.filter { candidate in
-            guard candidate.id != app.id, let bundleID = candidate.bundleID else { return false }
+            guard let bundleID = candidate.bundleID, bundleID != app.bundleID else { return false }
             let parts = bundleID.split(separator: ".")
             return parts.count >= 2 && parts.prefix(2).joined(separator: ".") == publisherKey
-        }
+        }.sorted { $0.appName.localizedCaseInsensitiveCompare($1.appName) == .orderedAscending }
     }
 
     var body: some View {
