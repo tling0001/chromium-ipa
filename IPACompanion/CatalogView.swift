@@ -206,9 +206,43 @@ struct ReleaseDetail:View{
     let app:ReleaseApp
     @ObservedObject var model:CatalogModel
     @State private var installedVersion=""
-    var body:some View{
-        List{
-            Section{
+    private var publisherKey: String? {
+        guard let bundleID = app.bundleID else { return nil }
+        let parts = bundleID.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        return parts.prefix(2).joined(separator: ".")
+    }
+
+    private var publisherApps: [ReleaseApp] {
+        guard let publisherKey else { return [] }
+        return model.catalog.filter { candidate in
+            guard candidate.id != app.id, let bundleID = candidate.bundleID else { return false }
+            let parts = bundleID.split(separator: ".")
+            return parts.count >= 2 && parts.prefix(2).joined(separator: ".") == publisherKey
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let useSidebar = geometry.size.width >= 700 && !publisherApps.isEmpty
+            HStack(spacing: 0) {
+                detailList(includePublisher: !useSidebar)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if useSidebar {
+                    Divider()
+                    publisherPanel
+                        .frame(width: min(280, geometry.size.width * 0.34))
+                }
+            }
+        }
+        .navigationTitle(app.appName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func detailList(includePublisher: Bool) -> some View {
+        List {
+            Section {
                 HStack(spacing:12){
                     AsyncImage(url:(model.icon(for:app) ?? app.icon)?.browser_download_url){image in
                         image.resizable().scaledToFit()
@@ -238,8 +272,41 @@ struct ReleaseDetail:View{
             }
             Section("Limitations"){Text("iOS cannot automatically enumerate all installed apps or silently replace app binaries. Tracking is manual. OTA installation may replace an existing app only when signing, bundle ID and provisioning are compatible.")}
             if let notes=app.body,!notes.isEmpty{Section("Release notes"){Markdown(Self.unescapeMarkdown(notes)).textSelection(.enabled)}}
+            if includePublisher && !publisherApps.isEmpty {
+                Section {
+                    ForEach(publisherApps) { related in
+                        NavigationLink(value: related.id) {
+                            AppRow(app: related, icon: model.icon(for: related), trackedVersion: model.trackedVersion(related), updateAvailable: model.updateAvailable(related))
+                        }
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("More from this publisher")
+                        if let publisherKey { Text(publisherKey).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            }
         }
-        .navigationTitle(app.appName)
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var publisherPanel: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("More from this publisher").font(.headline)
+                    if let publisherKey { Text(publisherKey).font(.caption).foregroundStyle(.secondary) }
+                }
+                ForEach(publisherApps) { related in
+                    NavigationLink(value: related.id) {
+                        AppRow(app: related, icon: model.icon(for: related), trackedVersion: model.trackedVersion(related), updateAvailable: model.updateAvailable(related))
+                            .padding(10)
+                            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+        }
+        .background(.regularMaterial)
     }
 }
