@@ -19,6 +19,10 @@ on:
         description: Optional custom CFBundleVersion. Leave blank to generate a unique build number automatically.
         required: false
         type: string
+      app_version:
+        description: Optional custom CFBundleShortVersionString (marketing version). Leave blank to keep the IPA's existing version.
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -89,15 +93,43 @@ jobs:
               if not created.ok: raise SystemExit("App record creation failed: "+str(created.status_code)+" "+created.text[:2000])
               print("Created App Store Connect app record:",created.json()["data"]["id"])
           PY
-      - name: Assign App Store build number
+      - name: Assign App Store version and build number
         env:
           CUSTOM_BUILD_NUMBER: ${{ inputs.build_number }}
+          CUSTOM_APP_VERSION: ${{ inputs.app_version }}
         run: |
           set -euo pipefail
           APP=$(find extracted/Payload -maxdepth 1 -name '*.app' -type d -print -quit)
           test -n "$APP"
           INFO="$APP/Info.plist"
+          ORIGINAL_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO")
           ORIGINAL_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO")
+
+          # An optional marketing-version override applies consistently to the
+          # main app and embedded app/extension bundles that declare the key.
+          if [[ -n "${CUSTOM_APP_VERSION//[[:space:]]/}" ]]; then
+            APP_VERSION="${CUSTOM_APP_VERSION//[[:space:]]/}"
+            if [[ ! "$APP_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+              echo "::error::Custom app version must contain one to three numeric components, such as 2, 2.1, or 2.1.3."
+              exit 1
+            fi
+            while IFS= read -r -d '' BUNDLE; do
+              BUNDLE_INFO="$BUNDLE/Info.plist"
+              if [[ -f "$BUNDLE_INFO" ]] && /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BUNDLE_INFO" >/dev/null 2>&1; then
+                PREVIOUS=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BUNDLE_INFO")
+                /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$BUNDLE_INFO"
+                echo "Updated $(basename "$BUNDLE") CFBundleShortVersionString: $PREVIOUS -> $APP_VERSION"
+              fi
+            done < <(find "$APP" -type d \( -name '*.app' -o -name '*.appex' \) -print0)
+            ACTUAL_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO")
+            if [[ "$ACTUAL_VERSION" != "$APP_VERSION" ]]; then
+              echo "::error::Main app CFBundleShortVersionString was not updated."
+              exit 1
+            fi
+          else
+            APP_VERSION="$ORIGINAL_VERSION"
+            echo "Keeping original CFBundleShortVersionString: $APP_VERSION"
+          fi
           if [[ -n "${CUSTOM_BUILD_NUMBER//[[:space:]]/}" ]]; then
             BUILD_NUMBER="${CUSTOM_BUILD_NUMBER//[[:space:]]/}"
             if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
@@ -135,6 +167,7 @@ jobs:
           rm -f upload-versioned.ipa
           (cd extracted && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/upload-versioned.ipa")
           mv upload-versioned.ipa upload.ipa
+          echo "App version: $ORIGINAL_VERSION -> $APP_VERSION"
           echo "Updated CFBundleVersion from $ORIGINAL_BUILD to $BUILD_NUMBER to guarantee a new App Store Connect build."
       - name: Sign IPA for App Store distribution
         env:
