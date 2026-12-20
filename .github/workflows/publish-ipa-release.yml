@@ -107,7 +107,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: release/incoming
 
-      - name: Prepare input IPA
+      - name: Prepare input IPA (accept IPA or ZIP containing an IPA)
         shell: bash
         env:
           IPA_URL: ${{ matrix.ipa_url }}
@@ -115,29 +115,79 @@ jobs:
           set -euo pipefail
           mkdir -p release
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
-            ipa="$(find release/incoming -type f -name '*.ipa' -print -quit)"
+            ipa="$(find release/incoming -type f -iname '*.ipa' -print -quit)"
             [[ -n "$ipa" ]] || { echo "::error::Unsigned IPA artifact not found."; exit 1; }
-            cp "$ipa" release/input.ipa
+            cp "$ipa" release/downloaded-input
           else
             [[ "$IPA_URL" =~ ^https:// ]] || { echo "::error::For manual runs, ipa_url must be HTTPS."; exit 1; }
-            curl --fail --location --retry 3 --retry-all-errors --max-time 900 --output release/input.ipa "$IPA_URL"
+            curl --fail --location --retry 3 --retry-all-errors --max-time 900 --output release/downloaded-input "$IPA_URL"
           fi
-          file release/input.ipa | grep -qi 'zip archive' || {
-            echo "::error::The input is not a valid IPA/ZIP archive."
-            exit 1
-          }
+
           python - <<'PY'
-          import zipfile, plistlib
-          p='release/input.ipa'
-          with zipfile.ZipFile(p) as z:
-              apps=[n for n in z.namelist() if n.startswith('Payload/') and n.endswith('.app/Info.plist') and n.count('/')==2]
-              if len(apps)!=1: raise SystemExit(f'Expected one main app Info.plist, found {len(apps)}')
-              info=plistlib.loads(z.read(apps[0]))
-              print('Input app bundle:', info.get('CFBundleIdentifier'))
-              print('Input version:', info.get('CFBundleShortVersionString') or info.get('CFBundleVersion'))
-              if not info.get('CFBundleIdentifier'): raise SystemExit('Input IPA lacks CFBundleIdentifier')
-              if not (info.get('CFBundleShortVersionString') or info.get('CFBundleVersion')): raise SystemExit('Input IPA lacks version metadata')
+          import io, pathlib, plistlib, zipfile
+
+          source = pathlib.Path("release/downloaded-input")
+          destination = pathlib.Path("release/input.ipa")
+
+          def validate_ipa(data, label):
+              try:
+                  with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                      names = archive.namelist()
+                      apps = [
+                          name for name in names
+                          if name.startswith("Payload/")
+                          and name.endswith(".app/Info.plist")
+                          and name.count("/") == 2
+                      ]
+                      if len(apps) != 1:
+                          return None
+                      info = plistlib.loads(archive.read(apps[0]))
+                      bundle_id = info.get("CFBundleIdentifier")
+                      version = info.get("CFBundleShortVersionString") or info.get("CFBundleVersion")
+                      if not bundle_id or not version:
+                          return None
+                      return info
+              except (zipfile.BadZipFile, OSError, KeyError, plistlib.InvalidFileException):
+                  return None
+
+          data = source.read_bytes()
+          info = validate_ipa(data, "download")
+          if info:
+              destination.write_bytes(data)
+              print("Input is already an IPA; no extraction needed.")
+          else:
+              try:
+                  with zipfile.ZipFile(io.BytesIO(data)) as outer:
+                      candidates = [
+                          name for name in outer.namelist()
+                          if not name.endswith("/") and name.lower().endswith(".ipa")
+                      ]
+                      valid = []
+                      for name in candidates:
+                          candidate = outer.read(name)
+                          metadata = validate_ipa(candidate, name)
+                          if metadata:
+                              valid.append((name, candidate, metadata))
+              except zipfile.BadZipFile:
+                  raise SystemExit("Input is neither a valid IPA nor a ZIP archive containing an IPA.")
+
+              if not valid:
+                  raise SystemExit(
+                      "ZIP archive contains no valid IPA. Looked for .ipa files at any folder depth."
+                  )
+              if len(valid) > 1:
+                  names = ", ".join(item[0] for item in valid)
+                  raise SystemExit(
+                      "ZIP archive contains multiple valid IPAs; expected exactly one. Found: " + names
+                  )
+              name, ipa_data, info = valid[0]
+              destination.write_bytes(ipa_data)
+              print(f"Extracted IPA from ZIP entry: {name}")
+
+          print("Input app bundle:", info["CFBundleIdentifier"])
+          print("Input version:", info.get("CFBundleShortVersionString") or info.get("CFBundleVersion"))
           PY
+          rm -f release/downloaded-input
 
       - name: Set up Python
         uses: actions/setup-python@v5
