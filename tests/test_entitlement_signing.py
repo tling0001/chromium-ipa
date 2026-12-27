@@ -103,6 +103,31 @@ class EntitlementSigningTests(unittest.TestCase):
             ["APP_GROUPS", "PUSH_NOTIFICATIONS"],
         )
 
+    def test_chromium_main_app_and_process_extensions_require_extended_virtual_addressing(self):
+        root = pathlib.Path("/tmp/Chromium.app")
+        app = root
+        extension = root / "PlugIns" / "Content.appex"
+        requested = {"application-identifier": "TEAM.com.tling0001.chrome.ios.dev"}
+        for bundle in (app, extension):
+            with self.subTest(bundle=str(bundle)):
+                result = signer.required_source_entitlements(True, bundle, root, requested)
+                self.assertIs(result[signer.EVA], True)
+        other = signer.required_source_entitlements(False, app, root, requested)
+        self.assertNotIn(signer.EVA, other)
+
+    def test_chromium_extended_virtual_addressing_is_signed_when_profile_authorizes_it(self):
+        requested = {signer.EVA: True}
+        allowed = {
+            "application-identifier": "TEAM.com.tling0001.chrome.ios.dev",
+            "com.apple.developer.team-identifier": "TEAM",
+            "get-task-allow": False,
+            signer.EVA: True,
+        }
+        result = signer.build_signing_entitlements(
+            requested, allowed, "com.tling0001.chrome.ios.dev", "TEAM", False
+        )
+        self.assertIs(result[signer.EVA], True)
+
     def test_reserved_apple_bundle_namespace_is_rewritten(self):
         self.assertEqual(
             signer.normalized_root_bundle_id("com.apple.AppStoreConnect"),
