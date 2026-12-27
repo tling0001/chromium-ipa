@@ -500,6 +500,13 @@ def read_source_entitlements(bundle):
 def capabilities_for_entitlements(entitlements):
     return sorted({capability for key,capability in ENTITLEMENT_CAPABILITIES.items() if key in entitlements})
 
+def required_source_entitlements(is_chromium, bundle, root, requested):
+    """Chromium's device app and process extensions require extended VA."""
+    result=dict(requested)
+    if is_chromium and (bundle == root or bundle.suffix == ".appex"):
+        result[EVA]=True
+    return result
+
 def display_name_for_bundle(bundle):
     """Return a human-facing App ID name from the bundle's own metadata."""
     info=plistlib.loads((bundle/"Info.plist").read_bytes())
@@ -676,9 +683,15 @@ def sign_bundle(bundle,profile,identity,work,enabled_udids,team_id,expected_get_
     profile_cert_hashes={hashlib.sha1(cert).hexdigest().upper() for cert in certs}
     if identity_sha1 not in profile_cert_hashes:
         raise RuntimeError(f"Provisioning profile for {identifier} does not contain the distribution certificate used to sign it (SHA-1 {identity_sha1}).")
+    if source_entitlements.get(EVA) is True and allowed.get(EVA) is not True:
+        raise RuntimeError(
+            f"Provisioning profile for Chromium bundle {identifier} does not authorize {EVA}. "
+            "This entitlement is required for Chromium's PartitionAlloc address-space reservation; "
+            "without it the app can crash at launch in PartitionAddressSpace::Init()/HandlePoolAllocFailure(). "
+            "In Apple Developer > Certificates, Identifiers & Profiles > Identifiers, open this exact App ID, "
+            "enable Extended Virtual Addressing, save it, then rerun signing so a new profile is generated."
+        )
     ent=build_signing_entitlements(source_entitlements,allowed,identifier,team_id,expected_get_task_allow,skipped_entitlements,registered_app_id,app_groups_override)
-    if allowed.get(EVA) is not True:
-        print(f"::warning::Profile for {identifier} does not authorize {EVA}; signature will be valid only for allowed entitlements and the known startup crash may remain.")
     if identifier.startswith("com.tling0001.chrome"):
         groups=allowed.get("com.apple.security.application-groups",[])
         expected={"group.com.tling0001.chrome","group.com.tling0001.common"}
@@ -690,6 +703,10 @@ def sign_bundle(bundle,profile,identity,work,enabled_udids,team_id,expected_get_
     ep.write_bytes(plistlib.dumps(ent,fmt=plistlib.FMT_XML,sort_keys=True))
     run("codesign","--force","--sign",identity,"--timestamp=none","--entitlements",str(ep),str(bundle))
     run("codesign","--verify","--strict","--verbose=2",str(bundle))
+    if source_entitlements.get(EVA) is True:
+        signed_entitlements=read_source_entitlements(bundle)
+        if signed_entitlements.get(EVA) is not True:
+            raise RuntimeError(f"Final signature for Chromium bundle {identifier} is missing required {EVA}=true.")
     details=subprocess.run(["codesign","-dv","--verbose=4",str(bundle)],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True)
     signature=details.stdout+details.stderr
     signed_id=re.search(r"^Identifier=(.+)$",signature,re.MULTILINE)
@@ -902,6 +919,10 @@ def main():
             registered_app_ids[identifier]=registered_app_id
         uses_wildcard_app_id=registered_app_id.endswith(".*")
         requested=source_entitlements_by_updated.get(identifier,{})
+        requested=required_source_entitlements(is_chromium,bundle,root,requested)
+        if is_chromium and (bundle == root or bundle.suffix == ".appex"):
+            source_entitlements_by_updated[identifier]=requested
+            print(f"Requiring {EVA}=true for Chromium executable bundle {identifier}.")
         if is_reynard and bundle == root and "com.apple.developer.kernel.increased-memory-limit" not in requested:
             # Reynard's upstream 0.22.x build declares this requirement in its
             # target configuration, but its --no-signing IPA may omit the
@@ -980,7 +1001,7 @@ def main():
         app_name=display_names_by_updated.get(identifier,identifier.rsplit(".",1)[-1])
         required_profile_entitlements=[
             key for key in requested
-            if key in ENTITLEMENT_CAPABILITIES
+            if (key in ENTITLEMENT_CAPABILITIES or key == EVA)
             and key not in skipped_entitlements_by_bundle.get(identifier,set())
         ]
         if app_groups_override is not None and "com.apple.security.application-groups" not in required_profile_entitlements:
