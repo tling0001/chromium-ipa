@@ -119,16 +119,25 @@ def signing_cert(apple,work):
     if bool(b64)!=bool(pw): raise RuntimeError("Both auto signing P12 secrets must exist together.")
     if b64:
         p12=work/"saved.p12"; p12.write_bytes(base64.b64decode(b64))
-        run("openssl","pkcs12","-in",str(p12),"-passin","pass:"+pw,"-noout")
-        serial=cert_serial(p12,pw,work)
-        for c in apple.certs():
-            a=c.get("attributes",{}); s=(a.get("serialNumber") or "").replace(":","").lstrip("0").upper() or "0"
-            # Missing "activated" is not evidence of revocation. Only reject
-            # an explicit false value; Apple exposes expiration separately.
-            if s==serial and a.get("activated") is not False:
-                print("Reusing saved Apple distribution certificate:", c["id"])
-                return p12,pw,c["id"]
-        print("Saved certificate was not found in Apple's current certificate list; checking before requesting another.")
+        try:
+            # Validate the stored PKCS#12 with OpenSSL before attempting to
+            # import it into the macOS keychain. This catches stale/mismatched
+            # GitHub secrets and allows the workflow to rotate the identity.
+            run("openssl","pkcs12","-in",str(p12),"-passin","pass:"+pw,"-noout")
+            serial=cert_serial(p12,pw,work)
+        except subprocess.CalledProcessError:
+            print("::warning::Saved Apple signing P12 cannot be decrypted with APPLE_AUTO_SIGNING_P12_PASSWORD; generating a replacement certificate and refreshing both repository secrets.")
+            p12=None
+            serial=None
+        if serial:
+            for c in apple.certs():
+                a=c.get("attributes",{}); s=(a.get("serialNumber") or "").replace(":","").lstrip("0").upper() or "0"
+                # Missing "activated" is not evidence of revocation. Only reject
+                # an explicit false value; Apple exposes expiration separately.
+                if s==serial and a.get("activated") is not False:
+                    print("Reusing saved Apple distribution certificate:", c["id"])
+                    return p12,pw,c["id"]
+            print("Saved certificate was not found in Apple's current certificate list; checking before requesting another.")
     p12,pw=apple.create_cert(work); serial=cert_serial(p12,pw,work); found=None
     for c in apple.certs():
         a=c.get("attributes",{}); s=(a.get("serialNumber") or "").replace(":","").lstrip("0").upper() or "0"
