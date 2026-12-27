@@ -126,6 +126,15 @@ jobs:
           curl --fail --location --retry 3 --retry-all-errors --output source-artifact/input.ipa "$IPA_URL"
           file source-artifact/input.ipa | grep -qi 'zip archive' || { echo "::error::URL did not return an IPA/ZIP."; exit 1; }
 
+      - name: Install OpenSSL 3 for PKCS#12 compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install openssl@3
+          openssl_bin="$(brew --prefix openssl@3)/bin"
+          echo "$openssl_bin" >> "$GITHUB_PATH"
+          echo "Using OpenSSL 3 from $openssl_bin"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
