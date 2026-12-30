@@ -500,10 +500,26 @@ def read_source_entitlements(bundle):
 def capabilities_for_entitlements(entitlements):
     return sorted({capability for key,capability in ENTITLEMENT_CAPABILITIES.items() if key in entitlements})
 
+def chromium_bundle_requires_eva(is_chromium, bundle, root):
+    """Only Chromium's host app and allocator-using child-process extensions need EVA.
+
+    Ordinary product extensions (Intents, Share, widgets, credential provider,
+    push notifications, etc.) are separate processes but do not host Chromium's
+    PartitionAlloc child-process runtime.
+    """
+    chromium_process_extensions = {
+        "content_process.appex",
+        "gpu_process.appex",
+        "network_process.appex",
+    }
+    return is_chromium and (
+        bundle == root or bundle.name in chromium_process_extensions
+    )
+
 def required_source_entitlements(is_chromium, bundle, root, requested):
-    """Chromium's device app and process extensions require extended VA."""
+    """Add EVA only to Chromium executables that reserve PartitionAlloc space."""
     result=dict(requested)
-    if is_chromium and (bundle == root or bundle.suffix == ".appex"):
+    if chromium_bundle_requires_eva(is_chromium, bundle, root):
         result[EVA]=True
     return result
 
@@ -920,9 +936,9 @@ def main():
         uses_wildcard_app_id=registered_app_id.endswith(".*")
         requested=source_entitlements_by_updated.get(identifier,{})
         requested=required_source_entitlements(is_chromium,bundle,root,requested)
-        if is_chromium and (bundle == root or bundle.suffix == ".appex"):
+        if chromium_bundle_requires_eva(is_chromium,bundle,root):
             source_entitlements_by_updated[identifier]=requested
-            print(f"Requiring {EVA}=true for Chromium executable bundle {identifier}.")
+            print(f"Requiring {EVA}=true for Chromium allocator executable bundle {identifier}.")
         if is_reynard and bundle == root and "com.apple.developer.kernel.increased-memory-limit" not in requested:
             # Reynard's upstream 0.22.x build declares this requirement in its
             # target configuration, but its --no-signing IPA may omit the
