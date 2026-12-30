@@ -284,7 +284,7 @@ jobs:
             gh release create "${args[@]}"
           fi
 
-          curl --fail --location --retry 3 --retry-all-errors --max-time 120 \\
+          curl --fail --location --retry 3 --retry-all-errors --max-time 120 \
             --output output/verified-manifest.plist "$MANIFEST_URL"
           python - <<'PY'
           import os, plistlib
@@ -304,7 +304,7 @@ jobs:
               raise SystemExit("OTA manifest IPA URL does not match the uploaded IPA asset URL.")
           print("OTA manifest plist parsed and required metadata validated.")
           PY
-          curl --fail --location --retry 3 --retry-all-errors --max-time 900 \\
+          curl --fail --location --retry 3 --retry-all-errors --max-time 900 \
             --output /dev/null "$IPA_ASSET_URL"
           echo "Verified manifest URL: $MANIFEST_URL"
           echo "Verified IPA URL: $IPA_ASSET_URL"
