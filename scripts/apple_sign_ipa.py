@@ -144,6 +144,35 @@ def bid(bundle):
     if not x: raise RuntimeError("Missing CFBundleIdentifier: "+str(bundle))
     return x
 
+def rewrite_bundle_ids(root,bundles,custom_bundle_id):
+    """Rewrite the main app ID and preserve each embedded bundle's suffix."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+",custom_bundle_id):
+        raise RuntimeError("Custom main bundle ID must be a valid reverse-DNS identifier.")
+    original_root=bid(root)
+    seen=set()
+    rewritten={}
+    for bundle in bundles:
+        original=bid(bundle)
+        if original==original_root:
+            updated=custom_bundle_id
+        elif original.startswith(original_root+"."):
+            updated=custom_bundle_id+original[len(original_root):]
+        else:
+            raise RuntimeError(
+                f"Embedded bundle ID {original!r} is not under the main app ID "
+                f"{original_root!r}; cannot safely apply custom ID {custom_bundle_id!r}."
+            )
+        if updated in seen:
+            raise RuntimeError("Custom bundle ID mapping produced duplicate identifier: "+updated)
+        seen.add(updated)
+        info_path=bundle/"Info.plist"
+        metadata=plistlib.loads(info_path.read_bytes())
+        metadata["CFBundleIdentifier"]=updated
+        info_path.write_bytes(plistlib.dumps(metadata,fmt=plistlib.FMT_XML,sort_keys=True))
+        rewritten[original]=updated
+        print(f"Rewrote bundle ID: {original} -> {updated}")
+    return rewritten
+
 def profile_plist(path,work):
     raw=run("security","cms","-D","-i",str(path),capture=True)
     return plistlib.loads(raw.encode())
@@ -203,27 +232,7 @@ def main():
     if custom_bundle_id:
         if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+",custom_bundle_id):
             raise RuntimeError("Custom main bundle ID must be a valid reverse-DNS identifier.")
-        original_root=bid(root)
-        seen=set()
-        for bundle in bundles:
-            original=bid(bundle)
-            if original==original_root:
-                updated=custom_bundle_id
-            elif original.startswith(original_root+"."):
-                updated=custom_bundle_id+original[len(original_root):]
-            else:
-                raise RuntimeError(
-                    f"Embedded bundle ID {original!r} is not under the main app ID "
-                    f"{original_root!r}; cannot safely apply custom ID {custom_bundle_id!r}."
-                )
-            if updated in seen:
-                raise RuntimeError("Custom bundle ID mapping produced duplicate identifier: "+updated)
-            seen.add(updated)
-            info_path=bundle/"Info.plist"
-            metadata=plistlib.loads(info_path.read_bytes())
-            metadata["CFBundleIdentifier"]=updated
-            info_path.write_bytes(plistlib.dumps(metadata,fmt=plistlib.FMT_XML,sort_keys=True))
-            print(f"Rewrote bundle ID: {original} -> {updated}")
+        rewrite_bundle_ids(root,bundles,custom_bundle_id)
 
     # Provisioning starts only after the IPA's IDs pass the ownership check.
     p12,pw,cert_id=signing_cert(apple,work)
