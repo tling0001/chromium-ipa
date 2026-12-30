@@ -162,7 +162,7 @@ jobs:
           set -euo pipefail
           IPA="$(find output -maxdepth 1 -type f -name '*.ipa' -print -quit)"
           [[ -n "$IPA" ]] || { echo "::error::Signed IPA is missing."; exit 1; }
-          readarray -t APP_META < <(python - "$IPA" <<'PY'
+          APP_META="$(python - "$IPA" <<'PY'
           import plistlib, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as ipa:
               candidates = [n for n in ipa.namelist()
@@ -174,9 +174,9 @@ jobs:
           print(info.get("CFBundleIdentifier", "unknown"))
           print(info.get("CFBundleShortVersionString") or info.get("CFBundleVersion") or "unknown")
           PY
-          )
-          BUNDLE_ID="${APP_META[0]}"
-          APP_VERSION="${APP_META[1]}"
+          )"
+          BUNDLE_ID="$(printf '%s\n' "$APP_META" | sed -n '1p')"
+          APP_VERSION="$(printf '%s\n' "$APP_META" | sed -n '2p')"
           TAG="chromium-ios-${VARIANT}-${GITHUB_RUN_NUMBER}"
           TITLE="Chromium iOS ${VARIANT} ${APP_VERSION}"
           NOTES="$(printf 'Signed Chromium iOS %s IPA.\n\n- Bundle ID: `%s`\n- App version: %s\n- Source workflow run: %s\n' "$VARIANT" "$BUNDLE_ID" "$APP_VERSION" "$GITHUB_RUN_ID")"
