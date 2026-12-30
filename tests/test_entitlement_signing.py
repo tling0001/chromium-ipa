@@ -103,17 +103,43 @@ class EntitlementSigningTests(unittest.TestCase):
             ["APP_GROUPS", "PUSH_NOTIFICATIONS"],
         )
 
-    def test_chromium_main_app_and_process_extensions_require_extended_virtual_addressing(self):
+    def test_chromium_main_app_and_allocator_process_extensions_require_extended_virtual_addressing(self):
         root = pathlib.Path("/tmp/Chromium.app")
-        app = root
-        extension = root / "PlugIns" / "Content.appex"
+        bundles = (
+            root,
+            root / "PlugIns" / "content_process.appex",
+            root / "PlugIns" / "gpu_process.appex",
+            root / "PlugIns" / "network_process.appex",
+        )
         requested = {"application-identifier": "TEAM.com.tling0001.chrome.ios.dev"}
-        for bundle in (app, extension):
+        for bundle in bundles:
             with self.subTest(bundle=str(bundle)):
                 result = signer.required_source_entitlements(True, bundle, root, requested)
                 self.assertIs(result[signer.EVA], True)
-        other = signer.required_source_entitlements(False, app, root, requested)
-        self.assertNotIn(signer.EVA, other)
+
+    def test_ordinary_product_extensions_do_not_require_extended_virtual_addressing(self):
+        root = pathlib.Path("/tmp/Chromium.app")
+        extensions = (
+            "intents_extension.appex",
+            "push_notification_service_extension.appex",
+            "open_extension.appex",
+            "share_extension.appex",
+            "credential_provider_extension.appex",
+            "widget_kit_extension.appex",
+        )
+        requested = {"application-identifier": "TEAM.com.tling0001.chrome.ios.dev"}
+        for name in extensions:
+            with self.subTest(extension=name):
+                result = signer.required_source_entitlements(
+                    True, root / "PlugIns" / name, root, requested
+                )
+                self.assertNotIn(signer.EVA, result)
+
+    def test_non_chromium_app_does_not_require_extended_virtual_addressing(self):
+        root = pathlib.Path("/tmp/Reader.app")
+        requested = {"application-identifier": "TEAM.com.example.reader"}
+        result = signer.required_source_entitlements(False, root, root, requested)
+        self.assertNotIn(signer.EVA, result)
 
     def test_chromium_extended_virtual_addressing_is_signed_when_profile_authorizes_it(self):
         requested = {signer.EVA: True}
