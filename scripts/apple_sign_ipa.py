@@ -245,7 +245,16 @@ def main():
     run("security","create-keychain","-p",kp,str(keychain))
     run("security","set-keychain-settings","-lut","21600",str(keychain))
     run("security","unlock-keychain","-p",kp,str(keychain))
-    run("security","import",str(p12),"-k",str(keychain),"-P",pw,"-T","/usr/bin/codesign","-T","/usr/bin/security")
+    # Re-export the stored identity using legacy PKCS#12 PBE algorithms.
+    # OpenSSL can validate newer PBES2 files that macOS security import rejects
+    # with "MAC verification failed"; legacy export is interoperable with Keychain.
+    normalized=work/"keychain-compatible.p12"
+    decoded=work/"keychain-compatible.pem"
+    run("openssl","pkcs12","-in",str(p12),"-nodes","-passin","pass:"+pw,"-out",str(decoded))
+    run("openssl","pkcs12","-export","-in",str(decoded),"-out",str(normalized),
+        "-passout","pass:"+pw,"-legacy")
+    run("security","import",str(normalized),"-k",str(keychain),"-P",pw,"-T","/usr/bin/codesign","-T","/usr/bin/security")
+    decoded.unlink(missing_ok=True)
     run("security","set-key-partition-list","-S","apple-tool:,apple:","-s","-k",kp,str(keychain))
     run("security","list-keychains","-d","user","-s",str(keychain))
     ident=run("security","find-identity","-v","-p","codesigning",str(keychain),capture=True)
