@@ -278,6 +278,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${upload_assets[@]}" --clobber
             gh release edit "$TAG" --title "$RELEASE_NAME" --notes-file output/release-notes.md
+            release_id="$(gh release view "$TAG" --json databaseId --jq '.databaseId')"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F prerelease="$PRERELEASE" >/dev/null
           else
             gh release create "${args[@]}"
           fi
