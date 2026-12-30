@@ -126,7 +126,12 @@ jobs:
           python-version: '3.12'
 
       - name: Install signing dependencies
-        run: python -m pip install --disable-pip-version-check 'PyJWT[crypto]' requests pynacl
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install openssl@3
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          python -m pip install --disable-pip-version-check 'PyJWT[crypto]' requests pynacl
 
       - name: Create Apple profiles and sign IPA
         shell: bash
