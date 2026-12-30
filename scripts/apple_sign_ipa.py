@@ -201,7 +201,7 @@ def main():
             break
     os.environ["CHROMIUM_APP_GROUP_PREFIX"]=group_namespace
     if custom_bundle_id:
-        if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+",custom_bundle_id):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+",custom_bundle_id):
             raise RuntimeError("Custom main bundle ID must be a valid reverse-DNS identifier.")
         original_root=bid(root)
         seen=set()
