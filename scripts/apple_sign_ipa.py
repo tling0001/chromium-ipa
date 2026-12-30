@@ -160,7 +160,8 @@ def sign_bundle(bundle,profile,identity,work):
     if allowed.get(EVA) is not True:
         print(f"::warning::Profile for {identifier} does not authorize {EVA}; signature will be valid only for allowed entitlements and the known startup crash may remain.")
     groups=allowed.get("com.apple.security.application-groups",[])
-    expected={"group.com.tling0001.chrome","group.com.tling0001.common"}
+    group_prefix=env("CHROMIUM_APP_GROUP_PREFIX","com.tling0001").rstrip(".")
+    expected={f"group.{group_prefix}.chrome",f"group.{group_prefix}.common"}
     if not expected.issubset(set(groups)):
         missing=", ".join(sorted(expected-set(groups)))
         print(f"::warning::Profile for {identifier} is missing Chromium App Groups: {missing}. APP_GROUPS is enabled, but the group containers must be registered and assigned to this App ID in the Apple Developer portal.")
@@ -193,6 +194,12 @@ def main():
     # app and every embedded app/extension before Apple App IDs and profiles
     # are created. Child identifiers retain their original suffixes.
     custom_bundle_id=sys.argv[3].strip() if len(sys.argv)==4 else ""
+    group_namespace=custom_bundle_id or bid(root)
+    for known_suffix in (".chrome.ios.dev",".chrome.ios.herebedragons"):
+        if group_namespace.endswith(known_suffix):
+            group_namespace=group_namespace[:-len(known_suffix)]
+            break
+    os.environ["CHROMIUM_APP_GROUP_PREFIX"]=group_namespace
     if custom_bundle_id:
         if not re.fullmatch(r"[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+",custom_bundle_id):
             raise RuntimeError("Custom main bundle ID must be a valid reverse-DNS identifier.")
@@ -262,7 +269,8 @@ def main():
     run("ditto","-c","-k","--sequesterRsrc","--keepParent",str(payload),str(out))
     print(run("shasum","-a","256",str(out),capture=True).strip())
     print(f"Ad Hoc IPA signed. {len(bundles)} app/extension bundle(s), {len(enabled)} registered enabled devices.")
-    print("If App Group warnings appeared, register group.com.tling0001.chrome and group.com.tling0001.common in Certificates, Identifiers & Profiles, then assign both groups to every Chromium app/extension App ID before relying on cross-extension sharing.")
+    group_prefix=env("CHROMIUM_APP_GROUP_PREFIX","com.tling0001")
+    print(f"If App Group warnings appeared, register group.{group_prefix}.chrome and group.{group_prefix}.common in Certificates, Identifiers & Profiles, then assign both groups to every Chromium app/extension App ID before relying on cross-extension sharing.")
 
 if __name__=="__main__":
     try: main()
