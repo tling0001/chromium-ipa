@@ -75,11 +75,11 @@ class Apple:
         run("openssl","pkcs12","-export","-inkey",str(key),"-in",str(cert),"-out",str(p12),"-passout","pass:"+password,"-name","Chromium iOS Ad Hoc")
         print("Created IOS_DISTRIBUTION certificate:",x["attributes"].get("serialNumber",""))
         return p12,password
-    def profile(self,name,bid_id,cert_id,device_ids,path):
+    def profile(self,name,bid_id,cert_id,device_ids,path,profile_type):
         # Replace only an existing profile with this exact generated name
         # and App ID. This avoids Apple's HTTP 409 duplicate-name response
         # while ensuring the replacement includes the current cert/devices.
-        for existing in self.pages("/profiles?filter[profileType]=IOS_APP_ADHOC&limit=200"):
+        for existing in self.pages(f"/profiles?filter[profileType]={profile_type}&limit=200"):
             if existing.get("attributes",{}).get("name") != name[:100]:
                 continue
             pid=existing["id"]
@@ -87,12 +87,14 @@ class Apple:
             rel=detail.get("data",{}).get("relationships",{}).get("bundleId",{}).get("data",{})
             if rel.get("id") != bid_id:
                 continue
-            print(f"Deleting duplicate Ad Hoc profile {pid} for {name}; it will be regenerated.")
+            print(f"Deleting duplicate {profile_type} profile {pid} for {name}; it will be regenerated.")
             self.req("DELETE",f"/profiles/{pid}")
-        body={"data":{"type":"profiles","attributes":{"name":name[:100],"profileType":"IOS_APP_ADHOC"},"relationships":{
+        relationships={
             "bundleId":{"data":{"type":"bundleIds","id":bid_id}},
-            "certificates":{"data":[{"type":"certificates","id":cert_id}]},
-            "devices":{"data":[{"type":"devices","id":d} for d in device_ids]}}}}
+            "certificates":{"data":[{"type":"certificates","id":cert_id}]}}
+        if device_ids:
+            relationships["devices"]={"data":[{"type":"devices","id":d} for d in device_ids]}
+        body={"data":{"type":"profiles","attributes":{"name":name[:100],"profileType":profile_type},"relationships":relationships}}
         x=self.req("POST","/profiles",json=body)["data"]
         path.write_bytes(base64.b64decode(x["attributes"]["profileContent"]))
         return x
@@ -114,8 +116,8 @@ def cert_serial(p12,password,work):
     run("openssl","pkcs12","-in",str(p12),"-clcerts","-nokeys","-passin","pass:"+password,"-out",str(pem))
     return run("openssl","x509","-in",str(pem),"-noout","-serial",capture=True).strip().split("=",1)[-1].lstrip("0").upper() or "0"
 
-def signing_cert(apple,work):
-    b64,pw=env(P12_SECRET),env(PASS_SECRET)
+def signing_cert(apple,work,p12_secret=P12_SECRET,pass_secret=PASS_SECRET):
+    b64,pw=env(p12_secret),env(pass_secret)
     if bool(b64)!=bool(pw): raise RuntimeError("Both auto signing P12 secrets must exist together.")
     if b64:
         p12=work/"saved.p12"; p12.write_bytes(base64.b64decode(b64))
@@ -135,8 +137,8 @@ def signing_cert(apple,work):
         if s==serial: found=c; break
     if not found:
         raise RuntimeError("New Apple certificate was created but is not yet visible in the API. Retry signing; the saved P12 will be reused once Apple lists it.")
-    gh_secret(P12_SECRET,base64.b64encode(p12.read_bytes()).decode())
-    gh_secret(PASS_SECRET,pw)
+    gh_secret(p12_secret,base64.b64encode(p12.read_bytes()).decode())
+    gh_secret(pass_secret,pw)
     return p12,pw,found["id"]
 
 def bid(bundle):
@@ -203,14 +205,19 @@ def sign_bundle(bundle,profile,identity,work):
 def main():
     if len(sys.argv) not in (3,4): raise SystemExit("usage: apple_sign_ipa.py INPUT.ipa OUTPUT.ipa [CUSTOM_MAIN_BUNDLE_ID]")
     source,out=Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve()
+    mode=env("APPLE_SIGNING_MODE","adhoc").lower()
+    if mode not in ("adhoc","appstore"):
+        raise RuntimeError("APPLE_SIGNING_MODE must be 'adhoc' or 'appstore'.")
     if not source.is_file(): raise RuntimeError("Input IPA does not exist: "+str(source))
     work=Path("apple-signing-work").resolve(); work.mkdir(parents=True,exist_ok=True)
     apple=Apple()
-    devices=apple.devices()
-    enabled=[d for d in devices if d.get("attributes",{}).get("status")=="ENABLED"]
-    if not enabled: raise RuntimeError("No ENABLED iOS devices registered with this Apple team.")
-    if len(enabled)>100: raise RuntimeError(f"Found {len(enabled)} enabled iOS devices; Ad Hoc profiles support at most 100.")
-    print(f"Including all {len(enabled)} enabled registered iOS devices; no UDID input is needed.")
+    enabled=[]
+    if mode=="adhoc":
+        devices=apple.devices()
+        enabled=[d for d in devices if d.get("attributes",{}).get("status")=="ENABLED"]
+        if not enabled: raise RuntimeError("No ENABLED iOS devices registered with this Apple team.")
+        if len(enabled)>100: raise RuntimeError(f"Found {len(enabled)} enabled iOS devices; Ad Hoc profiles support at most 100.")
+        print(f"Including all {len(enabled)} enabled registered iOS devices; no UDID input is needed.")
     unpack=work/"unpacked"; unpack.mkdir(exist_ok=True)
     run("ditto","-x","-k",str(source),str(unpack))
     payload=unpack/"Payload"; roots=list(payload.glob("*.app"))
@@ -235,7 +242,17 @@ def main():
         rewrite_bundle_ids(root,bundles,custom_bundle_id)
 
     # Provisioning starts only after the IPA's IDs pass the ownership check.
-    p12,pw,cert_id=signing_cert(apple,work)
+    if mode=="appstore":
+        p12_secret="APPLE_AUTO_APPSTORE_SIGNING_P12_BASE64"
+        pass_secret="APPLE_AUTO_APPSTORE_SIGNING_P12_PASSWORD"
+        profile_type="IOS_APP_STORE"
+        profile_name="Chromium App Store "
+    else:
+        p12_secret=P12_SECRET
+        pass_secret=PASS_SECRET
+        profile_type="IOS_APP_ADHOC"
+        profile_name="Chromium Ad Hoc "
+    p12,pw,cert_id=signing_cert(apple,work,p12_secret,pass_secret)
 
     # Import only after signing_cert has returned a real P12 and password.
     # Keep keychain creation after IPA ownership validation as well, so a
@@ -270,8 +287,8 @@ def main():
             apple.ensure_capability(app_id,"AUTOFILL_CREDENTIAL_PROVIDER")
         filename=re.sub(r"[^A-Za-z0-9_.-]","_",identifier)+".mobileprovision"
         profile=profile_dir/filename
-        data=apple.profile("Chromium Ad Hoc "+identifier,app_id,cert_id,[d["id"] for d in enabled],profile)
-        print(f"Created Ad Hoc profile for {identifier} ({data.get('id')}).")
+        data=apple.profile(profile_name+identifier,app_id,cert_id,[d["id"] for d in enabled],profile,profile_type)
+        print(f"Created {mode.upper()} profile for {identifier} ({data.get('id')}).")
     # Sign nested Mach-O code before extensions and the main application.
     code=[]
     for p in root.rglob("*"):
@@ -286,7 +303,10 @@ def main():
     if out.exists(): out.unlink()
     run("ditto","-c","-k","--sequesterRsrc","--keepParent",str(payload),str(out))
     print(run("shasum","-a","256",str(out),capture=True).strip())
-    print(f"Ad Hoc IPA signed. {len(bundles)} app/extension bundle(s), {len(enabled)} registered enabled devices.")
+    if mode=="appstore":
+        print(f"App Store IPA signed. {len(bundles)} app/extension bundle(s).")
+    else:
+        print(f"Ad Hoc IPA signed. {len(bundles)} app/extension bundle(s), {len(enabled)} registered enabled devices.")
     group_prefix=env("CHROMIUM_APP_GROUP_PREFIX","com.tling0001")
     print(f"If App Group warnings appeared, register group.{group_prefix}.chrome and group.{group_prefix}.common in Certificates, Identifiers & Profiles, then assign both groups to every Chromium app/extension App ID before relying on cross-extension sharing.")
 
