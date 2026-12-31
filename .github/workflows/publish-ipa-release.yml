@@ -218,7 +218,7 @@ jobs:
           SKIP_NESTED_CODE_SIGNING: ${{ inputs.skip_nested_code_signing }}
         run: |
           set -euo pipefail
-          python scripts/apple_sign_ipa.py release/input.ipa release/signed.ipa "$SIGNING_MODE" "$CUSTOM_MAIN_BUNDLE_ID"
+          python scripts/apple_sign_ipa.py release/input.ipa release/signed.ipa "$CUSTOM_MAIN_BUNDLE_ID"
 
       - name: Read signed app metadata and create OTA manifest
         id: metadata
